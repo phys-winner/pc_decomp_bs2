@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "source_root": "gamedata/gog",
+  "main_module": "SP/Builds/Binaries/Bioshock2.exe",
+  "modules": [
+    {
+      "path": "SP/Builds/Binaries/binkw32.dll",
+      "size": 224256,
+      "sha256": "3b233b1f65d4cb7f506d4edec6f51237a73f47d9ae03fd630b3f2ef6d0f6d270",
+      "machine": "0x014c",
+      "image_base": "0x10000000",
+      "entry_point": "0x10002220",
+      "image_size": 290816
+    },
+    {
+      "path": "SP/Builds/Binaries/Bioshock2.exe",
+      "size": 18063360,
+      "sha256": "bd74ff9bbffc59f9e73e0035aca96f21acbce85c73a69c17f338228f49211c29",
+      "machine": "0x014c",
+      "image_base": "0x10900000",
+      "entry_point": "0x11119555",
+      "image_size": 21360640
+    },
+    {
+      "path": "SP/Builds/Binaries/Bioshock2Launcher.exe",
+      "size": 6656,
+      "sha256": "86f7f124b09ea6a66aeb80553f08a4e77596d9c3c761212e83760b0ee2dfefb9",
+      "machine": "0x014c",
+      "image_base": "0x00400000",
+      "entry_point": "0x004013b0",
+      "image_size": 20480
+    },
+    {
+      "path": "SP/Builds/Binaries/common.dll",
+      "size": 30720,
+      "sha256": "7a856afc15d100995a5cedfd90a8fe639fd18129597087fc219af8b5d4c6a388",
+      "machine": "0x014c",
+      "image_base": "0x10000000",
+      "entry_point": "0x10004638",
+      "image_size": 45056
+    },
+    {
+      "path": "SP/Builds/Binaries/Galaxy.dll",
+      "size": 10480128,
+      "sha256": "33f90c63b20e7c38c3246e32e45ec96a432a6007447099a76633100434975564",
+      "machine": "0x014c",
+      "image_base": "0x10000000",
+      "entry_point": "0x10008062",
+      "image_size": 10559488
+    },
+    {
+      "path": "SP/Builds/Binaries/Steam.dll",
+      "size": 2895272,
+      "sha256": "013b1c3070aedc33e70707dbaa162a244bd87f6e3b219dc11974633c68d053a1",
+      "machine": "0x014c",
+      "image_base": "0x30000000",
+      "entry_point": "0x301acd06",
+      "image_size": 2899968
+    },
+    {
+      "path": "SP/Builds/Binaries/steamclient.dll",
+      "size": 7209896,
+      "sha256": "dbc4e39df4938f301402b9367211b87c1420d39ab0cdf09de0c77da7d63b9e32",
+      "machine": "0x014c",
+      "image_base": "0x38000000",
+      "entry_point": "0x383d30dd",
+      "image_size": 7340032
+    },
+    {
+      "path": "SP/Builds/Binaries/tier0_s.dll",
+      "size": 243112,
+      "sha256": "49365e50692ab2f233257fe8e1e72a0c3092556151aad6c3a58b4d75e64d3704",
+      "machine": "0x014c",
+      "image_base": "0x3f000000",
+      "entry_point": "0x3f018fe9",
+      "image_size": 688128
+    },
+    {
+      "path": "SP/Builds/Binaries/vstdlib_s.dll",
+      "size": 219560,
+      "sha256": "65ed10dab8d24daa2fb3a9bd6a2db6721cec2423d5695131645d8d5acb817aba",
+      "machine": "0x014c",
+      "image_base": "0x3f600000",
+      "entry_point": "0x3f615381",
+      "image_size": 286720
+    }
+  ],
+  "edition": "GOG / BioShock 2 Classic 1.5.0.019"
+}

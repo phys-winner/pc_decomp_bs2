@@ -1,0 +1,70 @@
+{
+  "innoextract": {
+    "url": "https://github.com/dscharrer/innoextract.git",
+    "revision": "81fd9b95b76ee5115ce116bfdbc3bc6b887b809d",
+    "directory": "reference/innoextract",
+    "license": "Zlib"
+  },
+  "xz": {
+    "url": "https://github.com/tukaani-project/xz.git",
+    "revision": "061a1e4d2d0b1c3f5c9a637fd94bac035a826340",
+    "directory": "reference/xz",
+    "license": "Public domain (liblzma)"
+  },
+  "bzip2": {
+    "url": "https://gitlab.com/bzip2/bzip2.git",
+    "revision": "6a8690fc8d26c815e798c588f796eabe9d684cf0",
+    "directory": "reference/bzip2",
+    "license": "bzip2-1.0.6"
+  },
+  "boost": {
+    "url": "https://github.com/boostorg/boost.git",
+    "revision": "ad09f667e61e18f5c31590941e748ac38e5a81bf",
+    "tag": "boost-1.84.0",
+    "directory": "reference/boost",
+    "submodules": [
+      "libs/algorithm",
+      "libs/any",
+      "libs/assert",
+      "libs/atomic",
+      "libs/bind",
+      "libs/concept_check",
+      "libs/config",
+      "libs/container",
+      "libs/container_hash",
+      "libs/core",
+      "libs/date_time",
+      "libs/describe",
+      "libs/detail",
+      "libs/filesystem",
+      "libs/foreach",
+      "libs/function",
+      "libs/integer",
+      "libs/intrusive",
+      "libs/io",
+      "libs/iostreams",
+      "libs/iterator",
+      "libs/lexical_cast",
+      "libs/move",
+      "libs/mp11",
+      "libs/mpl",
+      "libs/numeric/conversion",
+      "libs/predef",
+      "libs/preprocessor",
+      "libs/program_options",
+      "libs/ptr_container",
+      "libs/range",
+      "libs/smart_ptr",
+      "libs/static_assert",
+      "libs/system",
+      "libs/throw_exception",
+      "libs/tokenizer",
+      "libs/type_index",
+      "libs/type_traits",
+      "libs/typeof",
+      "libs/unordered",
+      "libs/utility"
+    ],
+    "license": "BSL-1.0"
+  }
+}

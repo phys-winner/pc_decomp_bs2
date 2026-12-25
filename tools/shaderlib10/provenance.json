@@ -1,0 +1,15 @@
+{
+  "origin": "https://github.com/phys-winner/pc_decomp_bs1 tools/build_shaderlib10.py",
+  "origin_sha256": "615d0daab32c5f6f2558f7468abffbb22b3b2468f3f248c307822a876711a2db",
+  "dxvk_revision": "0cf05780abd7250c2cd713b7749cf32180157cf5",
+  "spirv_cross_revision": "57e4efcc84112abcd426dc5ec248b5339bee04f2",
+  "bs_shaderc_exe_sha256": "48445d041f09a0416013c5442a05ada5031e39c279d434cd132ea7d5baacbff8",
+  "copied_helpers": [
+    "offline.py",
+    "bs_shaderc.cpp",
+    "build_host.py",
+    "compat/",
+    "dxvk-pins.json"
+  ],
+  "note": "offline.py contains selected unchanged BS1 functions; parser/orchestration are BS2 specific. Native executable reused from BS1 local build; build_host.py permits rebuilding it under the compile lock."
+}

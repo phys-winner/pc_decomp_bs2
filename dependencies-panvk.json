@@ -1,0 +1,32 @@
+{
+  "schema": 3,
+  "kind": "pinned-panvk-driver",
+  "source": "launcher/drivers/panvk",
+  "note": "BioShock ships one JimVulkan r10 PanVK driver: the JM-patched binary under libvulkan_panfrost.so.",
+  "min_android_api": 30,
+  "variant": {
+    "target": "libvulkan_panfrost.so",
+    "source_patch": "tools/panvk-jm-occlusion.patch",
+    "binary_patch": "tools/panvk-jm-occlusion-elf.patch",
+    "sha256": "a9906207e384860bba518e044c581a687e8228c016c549111fbba16b93876451",
+    "bytes": 24354736
+  },
+  "files": {
+    "launcher/drivers/panvk/libvulkan_panfrost.so": {
+      "sha256": "04bde80d79916b6934fda15cc2aeb0a59e2a395a4eb564f3a7dece35d5e54492"
+    },
+    "launcher/drivers/panvk/NOTICE.txt": {
+      "target": "PanVK-NOTICE.txt",
+      "sha256": "a0dda6f48f48df50c29d07e1f4721b42a6ed861010efe51296c488465179d6ac"
+    },
+    "launcher/drivers/panvk/MANIFEST.json": {
+      "sha256": "e860bc8ba0792b238b2b4069b5a890d613b8b02ba646b7375bbdb51495c35605"
+    },
+    "tools/panvk-jm-occlusion.patch": {
+      "sha256": "4be5436a3c8dd3aa9c685c85eb725b544874bab32fc312050c41902839a3a353"
+    },
+    "tools/panvk-jm-occlusion-elf.patch": {
+      "sha256": "36e928c647bbe193a453fff1b451c7f8aa1222006b360b2dc27bb38f89b27d95"
+    }
+  }
+}
