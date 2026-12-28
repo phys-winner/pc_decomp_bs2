@@ -39,6 +39,7 @@ import test_gog_nomedia
 import test_recents
 import test_driver_download
 import test_hyperos
+import test_package_profile
 import test_renderer_failure
 import test_texture_selection
 
@@ -402,6 +403,7 @@ def main():
         fixtures(folder)
         ok = java_checks(folder)
         ok &= test_hyperos.check(ROOT, folder)
+        ok &= test_package_profile.check(ROOT, folder)
         ok &= test_driver_download.check(ROOT, folder)
         ok &= test_group_ui.check(ROOT, folder)
         ok &= test_diagnostics.check(ROOT, folder)

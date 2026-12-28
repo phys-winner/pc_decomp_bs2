@@ -2,6 +2,7 @@
   "schema": 1,
   "app": {
     "performanceHud": true,
+    "originalApplicationId": "org.bioshock2.port",
     "label": "BioShock 2",
     "title": "BioShock 2",
     "subtitle": {

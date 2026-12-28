@@ -108,6 +108,9 @@ def validate(spec):
             need(text_ok(entry["title"]), f"app.licenses: {path}: title must be a text or a map of texts")
     need(type(app.get("hyperosNotice", False)) is bool, "app.hyperosNotice must be true or false")
     need(type(app.get("gameModeNotice", True)) is bool, "app.gameModeNotice must be true or false")
+    original = app.get("originalApplicationId", "")
+    need(isinstance(original, str) and (original == "" or re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+", original)),
+         "app.originalApplicationId must be an Android applicationId or empty")
     package = app.get("javaPackage", "")
     need(package == "" or re.fullmatch(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+", package), "app.javaPackage must be a Java package")
     renderers = spec.get("renderers") or {}

@@ -83,6 +83,25 @@ public final class LauncherActivity extends Activity {
     private boolean initializing = true, autoLaunchPending, playRequestedPending, finishAfterLaunch;
     /** The HyperOS tip (hyperOsTip) is still to be offered by this window. */
     private boolean hyperosPending;
+    private PackageProfileNotice.Cycle profileNotice;
+    private android.app.AlertDialog startupDialog;
+    private boolean startupDestroying, boosterRestore, boosterNever;
+    // Observe pause/resume without changing the existing launcher/game handoff callbacks.
+    private final android.app.Application.ActivityLifecycleCallbacks startupLifecycle = new android.app.Application.ActivityLifecycleCallbacks() {
+        @Override public void onActivityPaused(android.app.Activity activity) {
+            if (activity == LauncherActivity.this && profileNotice != null) profileNotice.pause();
+        }
+        @Override public void onActivityResumed(android.app.Activity activity) {
+            if (activity == LauncherActivity.this) handler.post(LauncherActivity.this::continueStartup);
+        }
+        @Override public void onActivityCreated(android.app.Activity activity, Bundle state) { }
+        @Override public void onActivityStarted(android.app.Activity activity) { }
+        @Override public void onActivityStopped(android.app.Activity activity) { }
+        @Override public void onActivitySaveInstanceState(android.app.Activity activity, Bundle state) { }
+        @Override public void onActivityDestroyed(android.app.Activity activity) { }
+    };
+
+
     /** The renderer failure offer (rendererFailureOffer) is on screen. */
     private boolean rendererFailureShowing;
     private TextureBackend textures;
@@ -137,7 +156,13 @@ public final class LauncherActivity extends Activity {
         hyperosPending = state != null ? state.getBoolean("hyperosPending")
             : !getIntent().getBooleanExtra(EXTRA_SHOW, false) && !getIntent().getBooleanExtra(Launch.EXTRA_PLAY, false)
                 && HyperOs.due(this, spec);
+        profileNotice = new PackageProfileNotice.Cycle(state != null ? state.getInt("profileNotice")
+            : !getIntent().getBooleanExtra(EXTRA_SHOW, false) && !getIntent().getBooleanExtra(Launch.EXTRA_PLAY, false)
+                && PackageProfileNotice.due(this, spec) ? PackageProfileNotice.PENDING : PackageProfileNotice.OFF);
+        boosterRestore = state != null && state.getBoolean("boosterShowing");
+        boosterNever = state != null && state.getBoolean("boosterNever");
         ui = new Ui(this);
+        getApplication().registerActivityLifecycleCallbacks(startupLifecycle);
         if (state == null) { filesExpanded = true; promptedFiles = selected.id; }
         if (state != null) {
             pendingPickerRequest = state.getInt("pendingPickerRequest");
@@ -418,9 +443,11 @@ public final class LauncherActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if (focused && ui != null) checkRenderer();
-        /* The HyperOS tip and the renderer failure offer wait for this window to have the screen to itself. */
-        if (focused && ui != null && hyperosPending && !finishAfterLaunch) launchWhenReady();
-        else if (focused && ui != null && !finishAfterLaunch && !initializing && !scanningFiles) rendererFailureOffer();
+        /* A startup dialog can dismiss before focus returns; retry its queued start here. */
+        if (focused && ui != null && !finishAfterLaunch) {
+            if (hyperosPending || (visible && (autoLaunchPending || playRequestedPending))) launchWhenReady();
+            else if (!initializing && !scanningFiles) rendererFailureOffer();
+        }
     }
 
     @Override protected void onPause() {
@@ -449,9 +476,15 @@ public final class LauncherActivity extends Activity {
         state.putString("gogSetup", gogSetup);
         state.putString("gogDistribution", gogDistribution);
         state.putBoolean("hyperosPending", hyperosPending);
+        state.putInt("profileNotice", profileNotice == null ? PackageProfileNotice.OFF : profileNotice.phase);
+        state.putBoolean("boosterShowing", boosterRestore);
+        state.putBoolean("boosterNever", boosterNever);
     }
 
     @Override protected void onDestroy() {
+        startupDestroying = true;
+        getApplication().unregisterActivityLifecycleCallbacks(startupLifecycle);
+        if (startupDialog != null) startupDialog.dismiss();
         if (archiveCheck != null) archiveCheck.close();
         if (archiveReader != null) archiveReader.interrupt();
         handler.removeCallbacks(watcher);
@@ -987,6 +1020,7 @@ public final class LauncherActivity extends Activity {
             return;
         }
         if (!playReady()) return;
+        if (rendererFailureOffer()) return;
         if (gpu == null && needsGpu(d)) {
             note(Texts.PLAY, Texts.t(this, Texts.R_CHECKING), false);
             return;
@@ -1209,9 +1243,14 @@ public final class LauncherActivity extends Activity {
      *  of 24 November 2026). It waits for an idle launcher, the GPU and the driver check (the next renderer
      *  depends on them) and this window's focus; true while it is up or waits, which holds an automatic start. */
     private boolean rendererFailureOffer() {
+        // This is the common startup gate, including focus and asynchronous probe callbacks.
+        if (startupDialog != null || (profileNotice != null && profileNotice.active())) {
+            if (profileNotice != null) profileNotice.returned(visible, hasWindowFocus());
+            if (startupDialog != null || profileNotice.active()) return true;
+        }
         if (rendererFailureShowing) return true;
         RendererFailure failure = RendererFailure.pending(this, spec, selected);
-        if (failure == null) return false;
+        if (failure == null) return packageProfileTip();
         if (busy != null || Work.busy() || (gpu == null && needsGpu(selected)) || Probe.running(this) || !hasWindowFocus()) return true;
         showRendererFailure(selected, failure);
         return true;
@@ -1258,7 +1297,73 @@ public final class LauncherActivity extends Activity {
         }
         Renderers.choose(this, d, hooks, next);
         refresh(Texts.RENDERER, Texts.TEXTURES, Texts.PLAY);
+        // Keep the explicit retry queued while the profile notice (and then Booster) is up.
+        if (packageProfileTip()) {
+            playRequestedPending = true;
+            return;
+        }
         play(d);
+    }
+
+    /** Q12 follows renderer failure and precedes Booster, independently of gameModeNotice. */
+    private boolean packageProfileTip() {
+        if (profileNotice == null) return false;
+        if (profileNotice.phase == PackageProfileNotice.PENDING) {
+            boolean ready = visible && !initializing && !scanningFiles && (gpu != null || !needsGpu(selected))
+                && busy == null && !Work.busy() && pendingPickerRequest == 0 && !folderPermissionPending
+                && (!needsAllFiles() || Storage.allFiles(this)) && hasWindowFocus();
+            if (profileNotice.begin(PackageProfileNotice.due(this, spec), ready)) showPackageProfile();
+            if (profileNotice.phase == PackageProfileNotice.PENDING || profileNotice.active()) return true;
+        }
+        if (boosterRestore) {
+            if (!visible || !hasWindowFocus() || busy != null || Work.busy()) return true;
+            showHyperOs();
+            return true;
+        }
+        return profileNotice.active();
+    }
+
+    private void showPackageProfile() {
+        android.app.AlertDialog.Builder dialog = ui.dialog().setTitle(Texts.t(this, Texts.PROFILE_TITLE))
+            .setMessage(Texts.t(this, Texts.PROFILE_WHY))
+            .setNegativeButton(Texts.t(this, Texts.PROFILE_LATER), (dlg, w) -> profileNotice.answer(PackageProfileNotice.LATER))
+            .setNeutralButton(Texts.t(this, Texts.PROFILE_NEVER), (dlg, w) -> profileNotice.answer(PackageProfileNotice.HIDE))
+            .setPositiveButton(Texts.t(this, Texts.PROFILE_OPEN), (dlg, w) -> profileNotice.answer(PackageProfileNotice.OPEN));
+        startupDialog = ui.show(dialog);
+        startupDialog.setOnDismissListener(dlg -> packageProfileDismissed());
+    }
+
+    private void packageProfileDismissed() {
+        if (profileNotice.phase != PackageProfileNotice.SHOWING) return;
+        startupDialog = null;
+        if (startupDestroying || isFinishing() || isDestroyed()) return;
+        int answer = profileNotice.dismissed();
+        if (answer < 0) return;
+        if (answer == PackageProfileNotice.HIDE) PackageProfileNotice.suppress(this);
+        if (answer == PackageProfileNotice.OPEN) {
+            autoLaunchPending = playRequestedPending = false;
+            if (!PackageProfileNotice.open(this)) {
+                profileNotice.failed();
+                startupDialog = ui.show(ui.dialog().setTitle(Texts.t(this, Texts.PROFILE_TITLE))
+                    .setMessage(Texts.t(this, Texts.PROFILE_FAILED)).setPositiveButton(Texts.t(this, Texts.OK), null));
+                startupDialog.setOnDismissListener(dlg -> {
+                    if (profileNotice.phase != PackageProfileNotice.ERROR) return;
+                    startupDialog = null;
+                    if (startupDestroying) return;
+                    profileNotice.errorDismissed();
+                    handler.post(this::continueStartup);
+                });
+            }
+            return;
+        }
+        handler.post(this::continueStartup);
+    }
+
+    private void continueStartup() {
+        if (startupDestroying || finishAfterLaunch || isFinishing() || isDestroyed() || !visible || !hasWindowFocus()
+                || profileNotice == null || ui == null || selected == null) return;
+        profileNotice.returned(visible, hasWindowFocus());
+        launchWhenReady();
     }
 
     /** The HyperOS tip (port.json "hyperosNotice", HyperOs): once per launcher process, for a start
@@ -1306,6 +1411,8 @@ public final class LauncherActivity extends Activity {
            not fit in one row, and on a short landscape screen (2780x1264) the stacked button bar
            had to be scrolled to reach it. The text takes what is left (weight) and scrolls. */
         android.widget.CheckBox never = new android.widget.CheckBox(this);
+        never.setChecked(boosterNever);
+        never.setOnCheckedChangeListener((button, checked) -> boosterNever = checked);
         never.setText(Texts.t(this, Texts.HYPEROS_NEVER));
         never.setTextColor(ui.text);
         never.setButtonTintList(android.content.res.ColorStateList.valueOf(ui.accent));
@@ -1320,7 +1427,15 @@ public final class LauncherActivity extends Activity {
             .setOnCancelListener(dlg -> hyperOsClosed(never.isChecked()));
         /* Only a tool with a known way in gets the button (HyperOs.tool). */
         if (tool != null) dialog.setPositiveButton(Texts.fmt(this, Texts.HYPEROS_OPEN, tool), (dlg, w) -> hyperOsOpen(never.isChecked()));
-        ui.show(dialog);
+        boosterRestore = true;
+        startupDialog = ui.show(dialog);
+        startupDialog.setOnDismissListener(dlg -> {
+            startupDialog = null;
+            if (startupDestroying) return;
+            boosterRestore = false;
+            boosterNever = false;
+            handler.post(this::continueStartup);
+        });
     }
 
     /** "Close" or "back", with "Don't show again" checked or not: the start goes on as it would

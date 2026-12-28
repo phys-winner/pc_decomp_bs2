@@ -1,6 +1,6 @@
 # pc_decomp_bs2
 
-**Version `0.1-dev`** · Experimental Android ARM64 port of BioShock™ 2 Classic.
+**Version `0.1.1-dev`** · Experimental Android ARM64 port of BioShock™ 2 Classic.
 The port recompiles the original Windows x86 code ahead of time and runs it with
 an Android Win32 compatibility layer. Its native Direct3D 10 backend supports
 OpenGL ES and Vulkan, with touch controls, gamepad, keyboard and mouse input.

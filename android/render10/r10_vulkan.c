@@ -2145,6 +2145,12 @@ static int create_present_pipeline(void)   /* again when a new surface brings an
     return r == VK_SUCCESS;
 }
 
+/* Shared disk/export range; the upper bound is exclusive. */
+static int pipeline_cache_size_valid(size_t size)
+{
+    return size >= 32 && size < (size_t)64 * 1024 * 1024;
+}
+
 static void load_pipeline_cache(void)
 {
     const char *dir = void_data_dir();
@@ -2159,15 +2165,17 @@ static void load_pipeline_cache(void)
     size_t size = 0;
     FILE *f = pipeline_cache_path[0] ? fopen(pipeline_cache_path, "rb") : NULL;
     if (f) {
-        fseek(f, 0, SEEK_END);
-        long n = ftell(f);
-        fseek(f, 0, SEEK_SET);
-        if (n >= 32 && n < (64l << 20)) {
+        long n = -1;
+        if (fseek(f, 0, SEEK_END) == 0) n = ftell(f);
+        if (fseek(f, 0, SEEK_SET) != 0) n = -1;
+        if (n >= 0 && pipeline_cache_size_valid((size_t)n)) {
             data = malloc((size_t)n);
             if (data && fread(data, 1, (size_t)n, f) == (size_t)n) size = (size_t)n;
             else { free(data); data = NULL; }
-        } else if (n > 0) {
-            R10_LOG("Vulkan: pipeline cache rejected (truncated, %ld bytes, vendor %08X, device %08X)",
+        } else if (n < 0) {
+            R10_LOG("Vulkan: pipeline cache load failed (seek/tell)");
+        } else {
+            R10_LOG("Vulkan: pipeline cache size out of range (%ld bytes, vendor %08X, device %08X)",
                     n, gpu_props.vendorID, gpu_props.deviceID);
         }
         fclose(f);
@@ -2183,11 +2191,15 @@ static void load_pipeline_cache(void)
         size = 0;
     }
     VkPipelineCacheCreateInfo ci = { VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, NULL, 0, size, data };
-    if (vkCreatePipelineCache(device, &ci, NULL, &pipeline_cache) != VK_SUCCESS) {
+    VkResult result = vkCreatePipelineCache(device, &ci, NULL, &pipeline_cache);
+    if (result != VK_SUCCESS && size) {
+        R10_LOG("Vulkan: pipeline cache create failed (%d); trying empty cache", (int)result);
         ci.initialDataSize = 0; ci.pInitialData = NULL;
-        vkCreatePipelineCache(device, &ci, NULL, &pipeline_cache);
+        result = vkCreatePipelineCache(device, &ci, NULL, &pipeline_cache);
     }
-    R10_LOG("Vulkan: pipeline cache %s (%zu bytes)", pipeline_cache_path, size);
+    if (result != VK_SUCCESS) pipeline_cache = VK_NULL_HANDLE;
+    R10_LOG("Vulkan: pipeline cache %s (%zu initial bytes supplied to successful call, result %d)", pipeline_cache_path,
+            result == VK_SUCCESS ? ci.initialDataSize : (size_t)0, (int)result);
     free(data);
 }
 
@@ -2203,7 +2215,7 @@ static void *save_worker(void *arg)
     uint64_t start = r10_now_ns();
     save_pipeline_cache();
     static unsigned logged;
-    if (logged++ < 8) R10_LOG("Vulkan: pipeline cache saved in the background in %.1f ms", (r10_now_ns() - start) / 1e6);
+    if (logged++ < 8) R10_LOG("Vulkan: pipeline cache background save attempt finished in %.1f ms", (r10_now_ns() - start) / 1e6);
     __atomic_store_n(&save_running, 0, __ATOMIC_RELEASE);
     return NULL;
 }
@@ -2238,19 +2250,42 @@ static int save_pipeline_cache_wait(void)
 static void save_pipeline_cache(void)
 {
     if (!pipeline_cache || !pipeline_cache_path[0]) return;
-    size_t size = 0;
-    if (vkGetPipelineCacheData(device, pipeline_cache, &size, NULL) != VK_SUCCESS || !size) return;
-    void *data = malloc(size);
-    if (!data) return;
-    if (vkGetPipelineCacheData(device, pipeline_cache, &size, data) == VK_SUCCESS) {
-        char tmp[1220];
-        snprintf(tmp, sizeof tmp, "%s.tmp", pipeline_cache_path);
-        FILE *f = fopen(tmp, "wb");
-        if (f) {
-            int written = fwrite(data, 1, size, f) == size;
-            int closed = fclose(f) == 0;
-            if (!written || !closed || rename(tmp, pipeline_cache_path)) unlink(tmp);
+    size_t required = 0;
+    VkResult result = vkGetPipelineCacheData(device, pipeline_cache, &required, NULL);
+    if (result != VK_SUCCESS || !pipeline_cache_size_valid(required)) {
+        R10_LOG("Vulkan: pipeline cache save skipped (query %d, %zu bytes)", (int)result, required);
+        return;
+    }
+    const size_t capacity = required;
+    void *data = malloc(capacity);
+    if (!data) {
+        R10_LOG("Vulkan: pipeline cache save skipped (allocation, %zu bytes)", capacity);
+        return;
+    }
+    size_t written = capacity;
+    result = vkGetPipelineCacheData(device, pipeline_cache, &written, data);
+    if (result != VK_SUCCESS || written > capacity || !pipeline_cache_size_valid(written) ||
+        !r10_pipeline_cache_header_matches(data, written, gpu_props.vendorID, gpu_props.deviceID,
+                                           gpu_props.pipelineCacheUUID)) {
+        R10_LOG("Vulkan: pipeline cache save skipped (export %d, %zu bytes, capacity %zu)",
+                (int)result, written, capacity);
+        free(data);
+        return;
+    }
+    char tmp[1220];
+    snprintf(tmp, sizeof tmp, "%s.tmp", pipeline_cache_path);
+    FILE *f = fopen(tmp, "wb");
+    if (f) {
+        int complete = fwrite(data, 1, written, f) == written;
+        int closed = fclose(f) == 0;
+        if (complete && closed && rename(tmp, pipeline_cache_path) == 0) {
+            R10_LOG("Vulkan: pipeline cache saved (%zu bytes)", written);
+        } else {
+            unlink(tmp);
+            R10_LOG("Vulkan: pipeline cache save failed (write/close/rename)");
         }
+    } else {
+        R10_LOG("Vulkan: pipeline cache save failed (open)");
     }
     free(data);
 }

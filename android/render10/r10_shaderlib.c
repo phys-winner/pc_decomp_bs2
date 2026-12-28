@@ -4,13 +4,19 @@
 #include "r10_shaderlib.h"
 #include <stdlib.h>
 #include <zlib.h>
+#include "r10_shaderlib_integrity.h"
 #ifdef __ANDROID__
 #include <android/asset_manager.h>
+#include <unistd.h>
+#include <errno.h>
 #endif
 
 const uint8_t *r10_lib;
 static uint32_t lib_size;
 static const r10_lib_header *lib_header;
+#ifdef __ANDROID__
+static uint32_t lib_expected_crc;
+#endif
 static const r10_lib_shader *lib_shaders;
 static const r10_lib_material *lib_materials;
 static const r10_lib_key *lib_records, *lib_requests;
@@ -55,6 +61,37 @@ static void lib_reject(const char *what, uint32_t index)
     r10_lib = NULL;
 }
 
+#ifdef __ANDROID__
+static uint32_t lib_crc(const uint8_t *data, uint32_t size)
+{
+    return (uint32_t)crc32(0, data, size);
+}
+
+static int lib_read(void *ctx, uint8_t *out, uint32_t size)
+{
+    AAsset *asset = (AAsset *)ctx;
+    /* Stored APK assets expose their fd range. Read independently of the mapped
+     * pointer (and without a shared seek position); compressed assets use NDK read. */
+    off64_t start = 0, length = 0;
+    int fd = AAsset_openFileDescriptor64(asset, &start, &length);
+    if (fd >= 0 && (length < 0 || (uint64_t)length != size || start < 0 ||
+                    (uint64_t)start > INT64_MAX - (uint64_t)size)) { close(fd); return 0; }
+    if (fd < 0 && AAsset_seek64(asset, 0, SEEK_SET) != 0) return 0;
+    uint32_t done = 0;
+    while (done < size) {
+        uint32_t count = size - done;
+        if (count > 1024u * 1024u) count = 1024u * 1024u;
+        ssize_t n = fd >= 0 ? pread64(fd, out + done, count, start + done) :
+                              AAsset_read(asset, out + done, count);
+        if (n < 0 && fd >= 0 && errno == EINTR) continue;
+        if (n <= 0 || (uint32_t)n > count) { if (fd >= 0) close(fd); return 0; }
+        done += (uint32_t)n;
+    }
+    if (fd >= 0) close(fd);
+    return 1;
+}
+#endif
+
 int r10_shaderlib_open(void)
 {
     if (r10_lib) return 1;
@@ -76,6 +113,15 @@ int r10_shaderlib_open(void)
     if (lib_asset) {
         data = (const uint8_t *)AAsset_getBuffer(lib_asset);
         size = (size_t)AAsset_getLength64(lib_asset);
+        AAsset *receipt = AAssetManager_open(lib_manager, "shaders/bs_shaderlib10.crc", AASSET_MODE_BUFFER);
+        int valid = receipt && size <= UINT32_MAX ?
+            r10_lib_verify(&data, (uint32_t)size, AAsset_getBuffer(receipt),
+                           (size_t)AAsset_getLength64(receipt), lib_crc, lib_read, lib_asset) : 0;
+        if (valid) lib_expected_crc = r10_lib_le32((const uint8_t *)AAsset_getBuffer(receipt) + 12);
+        if (receipt) AAsset_close(receipt);
+        if (!valid) void_fatal("Shader library integrity check failed. Reinstall the complete APK from a trusted source; "
+                               "keep your game data and saves. If this persists, report the device and bioshock.log.");
+        if (valid == 2) R10_LOG("shader library mapping failed integrity; recovered verified bytes through asset read");
     }
 #endif
     if (!data) {
@@ -415,13 +461,24 @@ uint64_t r10_request_family(const uint8_t *source, uint32_t size, const char *en
 static void *inflate_blob(uint32_t offset, uint32_t packed, uint32_t raw, int text)
 {
     if (!packed || !raw) return NULL;
+    if (!r10_lib || !range_ok(offset, packed) || raw > 64u * 1024u * 1024u)
+        void_fatal("Shader library source range is invalid at %u. Reinstall the complete APK; keep saves.", offset);
     uint8_t *out = (uint8_t *)malloc(raw + (text ? 1 : 0));
     if (!out) return NULL;
     uLongf length = raw;
-    if (uncompress(out, &length, r10_lib + offset, packed) != Z_OK || length != raw) {
+    int result = uncompress(out, &length, r10_lib + offset, packed);
+    if (result != Z_OK || length != raw) {
         free(out);
-        R10_LOG("shader library blob at %u does not inflate", offset);
-        return NULL;
+        /* Terminal: one diagnostic, never thousands of failed draws across backends. */
+#ifdef __ANDROID__
+        if (lib_asset && lib_crc(r10_lib, lib_size) != lib_expected_crc)
+            void_fatal("Shader library source changed after startup at %u. Restart the game; if this persists, "
+                       "reinstall the complete APK and report bioshock.log. Keep saves.", offset);
+#endif
+        void_fatal("Shader library decode failed at %u (packed %u, expected %u, actual %lu, zlib %d, CRC32 %08x). "
+                   "Reinstall the complete APK; keep saves. If it persists, report device and bioshock.log.",
+                   offset, packed, raw, (unsigned long)length, result,
+                   (unsigned)crc32(0, r10_lib + offset, packed));
     }
     if (text) out[raw] = 0;
     return out;

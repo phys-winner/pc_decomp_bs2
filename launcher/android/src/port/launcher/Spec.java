@@ -146,6 +146,7 @@ final class Spec {
     final boolean conversionRequired;
     final List<String> textureFormats = new ArrayList<>(), etc2Formats = new ArrayList<>(), astcFormats = new ArrayList<>();
     final Object title, subtitle, gameFilesHint, optionsHint, textureHint;
+    final String originalApplicationId;
     final boolean allFilesAccess, localNetwork, updates, autoLaunch, hyperosNotice;
     final List<String> languages = new ArrayList<>();
     final List<Distribution> distributions = new ArrayList<>();
@@ -197,6 +198,8 @@ final class Spec {
         autoLaunch = app.optBoolean("autoLaunch", false);
         /* "gameModeNotice" (on by default) replaced "hyperosNotice", which no longer turns anything on or off. */
         hyperosNotice = app.optBoolean("gameModeNotice", true);
+        Object original = app.opt("originalApplicationId");
+        originalApplicationId = original instanceof String && ((String) original).matches("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+") ? (String) original : "";
         strings(app.optJSONArray("languages"), languages);
         if (languages.isEmpty()) languages.add("en");
         JSONArray texts = app.optJSONArray("licenses");

@@ -14,6 +14,7 @@ import zipfile
 from build_android import BASE_PORT, LAUNCHER, input_key, launcher_native_inputs, native_dependencies, sha
 from elf_identity import assert_runtime_identity
 import patch_native_settings
+from shaderlib_integrity import shaderlib_receipt
 
 ROOT = Path(__file__).resolve().parents[1]
 # Deflate level of the stripped libbioshock2.so entry. The extracted ELF is unchanged.
@@ -377,7 +378,11 @@ def main():
                 apk.write(installer, installer_receipt["library"])
             # Stored: the renderer maps the library from the APK (AAsset_getBuffer) without a copy.
             if shaders is not None:
-                apk.write(SHADERLIB, SHADERLIB_ASSET, compress_type=zipfile.ZIP_STORED)
+                shader_bytes = SHADERLIB.read_bytes()
+                apk.writestr(SHADERLIB_ASSET, shader_bytes, compress_type=zipfile.ZIP_STORED)
+                apk.writestr("assets/shaders/bs_shaderlib10.crc", shaderlib_receipt(shader_bytes),
+                             compress_type=zipfile.ZIP_STORED)
+                del shader_bytes
             if warmup_sha is not None:
                 apk.write(WARMUP, WARMUP_ASSET, compresslevel=9)     # deflated: 1088-byte records that differ in a few bytes
             # Stored like the shader library, before align/sign, so AssetManager can stream each file.

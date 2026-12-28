@@ -347,7 +347,7 @@ class Activity {
     boolean isFinishing(){return finishing;}boolean isDestroyed(){return false;}
 }
 public class HyperOsTipCheck extends Activity {
-    boolean initializing,scanningFiles,autoLaunchPending,playRequestedPending,finishAfterLaunch,hyperosPending,autoResult,filesNeeded;
+    boolean initializing,scanningFiles,autoLaunchPending,playRequestedPending,finishAfterLaunch,hyperosPending,autoResult,filesNeeded,visible=true;
     Spec.Distribution texturePlay; int autoCalls,requestedCalls,tips,failed,renderers;final List<Integer> refreshed=new ArrayList<>();
     Object gpu=new Object(),ui=new Object(),hooks;Spec spec=new Spec();String busy;Spec.Distribution selected=new Spec.Distribution();
     boolean needsGpu(Spec.Distribution d){return true;}boolean needsAllFiles(){return filesNeeded;}

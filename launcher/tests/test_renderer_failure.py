@@ -374,7 +374,16 @@ class Builder {
     void press(String label){Runnable r=buttons.get(label);if(r==null)throw new AssertionError(label+" not in "+buttons.keySet());r.run();}
 }
 class Ui {final List<Builder> shown=new ArrayList<>();Builder dialog(){return new Builder();}Object show(Builder b){shown.add(b);return b;}}
+// Neutral startup queue stand-in: renderer tests default to the Q12 opt-out/null queue.
+class ProfileNotice {
+    boolean showing;
+    boolean active(){return showing;}
+    void returned(boolean visible,boolean focused){}
+}
 public class FailureOfferCheck {
+    Object startupDialog;ProfileNotice profileNotice;boolean visible=true;
+    boolean packageProfileTip(){return false;}
+
     boolean initializing,scanningFiles,autoLaunchPending=true,playRequestedPending,finishAfterLaunch,hyperosPending,rendererFailureShowing,focus=true;
     Object gpu=new Object(),hooks;String busy;Spec spec=new Spec();Spec.Distribution selected=new Spec.Distribution();Ui ui=new Ui();
     int autoCalls,requestedCalls;final List<String> played=new ArrayList<>();final List<Integer> refreshed=new ArrayList<>();
@@ -401,6 +410,21 @@ public class FailureOfferCheck {
         FailureOfferCheck c=start("start",null);RendererFailure.pending=null;
         assert !c.rendererFailureOffer()&&c.ui.shown.isEmpty() : "an ordinary crash: no offer";
         c.launchWhenReady();assert c.autoCalls==1&&c.ui.shown.isEmpty() : "an ordinary crash goes on as before";
+
+        // An explicitly inactive queue also leaves the ordinary startup path available.
+        c=start("start",null);RendererFailure.pending=null;c.profileNotice=new ProfileNotice();
+        c.launchWhenReady();
+        assert c.autoCalls==1&&c.ui.shown.isEmpty()&&!c.profileNotice.active()
+            : "opt-out/inactive startup queue does not block ordinary automatic launch";
+        c=start("start",null);c.startupDialog=new Object();
+        assert c.rendererFailureOffer()&&c.ui.shown.isEmpty()&&RendererFailure.answered==0
+            : "startup dialog holds the renderer offer without consuming the failure";
+        c=start("start",null);c.profileNotice=new ProfileNotice();c.profileNotice.showing=true;
+        assert c.rendererFailureOffer()&&c.ui.shown.isEmpty()&&RendererFailure.answered==0
+            : "active startup queue holds the renderer offer without consuming the failure";
+        c=start("start",null);c.profileNotice=new ProfileNotice();
+        assert c.rendererFailureOffer()&&c.ui.shown.size()==1
+            : "opt-out/inactive startup queue still offers a pending renderer failure";
 
         Spec.Mode gles=new Spec.Mode("gles");
         c=start("start",new Renderers.Status(gles,true));c.focus=false;

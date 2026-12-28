@@ -1026,6 +1026,15 @@ SEAMS += [(_pc, _line, '    { extern void void_bs2_prefetch_%s; void_bs2_prefetc
     (0x10D99A50, '    eax = MEM32(ecx); /* 0x10D99A50: mov eax, dword ptr [ecx] */', 'flash_show(uint32_t, uint32_t, uint32_t)', 'flash_show(MEM32(ecx), edi, MEM32(ecx + 0x4))'),
     (0x10D999E6, '    eax = MEM32(edi); /* 0x10D999E6: mov eax, dword ptr [edi] */', 'flash_advance(uint32_t, uint32_t, uint32_t)', 'flash_advance(MEM32(edi), esi, ebx)'))]
 
+# Flash member lookup. Fall through once with the checked home slot and mask.
+# A jump here has already reloaded the table and passed RECOMP_BACKEDGE (possible handoff).
+_flash_chain = 'L_10D7C8C0:'
+SEAMS.append((0x10D7C8C0, _flash_chain,
+    '    const uint32_t chain_base = edi - 8u - 28u * esi, chain_mask = ecx;\n'
+    '    uint32_t chain_steps = 0;\n' + _flash_chain + '\n'
+    '    { extern int void_bs2_flash_link(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);\n'
+    '      if (chain_steps++ && !void_bs2_flash_link(edx, chain_base, chain_mask, ebx, esi, edi, chain_steps)) goto L_10D7C915; }'))
+
 # FName from a string (android/host/bioshock_names.c, BIOSHOCK_NAME_FIND 0/1/2): the walk of the hash chain starts at the entry it will find.
 _text = '    esi = MEM32(ebx * 4 + 0x119A9360); /* 0x10D15986: mov esi, dword ptr [ebx*4 + 0x119a9360] */'
 SEAMS += [(0x10D15986, _text, _text + '\n    { extern uint32_t void_bs2_name_skip(uint32_t, uint32_t); esi = void_bs2_name_skip(esi, ebp); }')]

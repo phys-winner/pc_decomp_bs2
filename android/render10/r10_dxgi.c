@@ -330,12 +330,16 @@ static void sync_fullscreen_window(dxgi_swapchain *s, uint32_t width, uint32_t h
     void_window_d3d_fullscreen(hwnd, s->fullscreen ? width : 0, s->fullscreen ? height : 0);
 }
 
-/* The selected mode is still the base scene size and the DXGI mode reported to the
- * game. The resource, fullscreen window and input use the physical output size. */
+/* Native-UI renderers can populate a physical-size resource while retaining the
+ * selected scene mode. BS2 without the BS1 hooks only populates guest output:
+ * keep that resource at the selected mode and let present fit it to the display. */
 static void backbuffer_size(int fullscreen, uint32_t w, uint32_t h, uint32_t size[2])
 {
     size[0] = w;
     size[1] = h;
+#if defined(__ANDROID__) && defined(BS2_BS1_HOOKS) && !BS2_BS1_HOOKS
+    return;
+#endif
     if (!fullscreen || w < 8 || h < 8 || w > 8192 || h > 8192 || !void_android_display_size) return;
     const char *flag = getenv("BIOSHOCK_NATIVE_UI");
     if (flag && !strcmp(flag, "0")) return;
