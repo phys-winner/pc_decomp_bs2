@@ -1,4 +1,5 @@
 /* Synthetic guest memory. Stub the two callees so we can force full hash collisions. */
+#undef NDEBUG
 #include <assert.h>
 #include <setjmp.h>
 #include <stdarg.h>
@@ -61,6 +62,22 @@ static void sub_10D70AA0(void) { eax = HASH; }
 static void sub_10DA5900(void) { eax = MEM8(MEM32(esp)) != MEM8(MEM32(esp + 4)); }
 #include "lookup.inc"
 
+static unsigned inserts, updates;
+static void sub_10D7E090(void) { ++inserts; esp += 8; }
+static void sub_10D727C0(void) { ++updates; esp += 4; }
+static void write_result(uint32_t result)
+{
+    uint32_t _flag_a, _flag_b, _flag_k, _cf;
+    esp = STACK;
+    edi = OWNER;
+    ebp = STACK - 128;
+    eax = result;
+#include "writer.inc"
+L_10D80536:
+    assert(esp == STACK);
+}
+
+
 static void setup(void)
 {
     memset(memory, 0, sizeof memory);
@@ -116,29 +133,45 @@ int main(void)
         assert(0);
     }
     assert(fault == 0x90cf0e50u);
-    check(sub_10D7C850, UINT32_MAX, "index out of range");
+    check(sub_10D7C850, UINT32_MAX - 1, "index out of range");
     MEM32(HEAD) = 0x4000000fu; /* Wraps to a readable, matching slot. */
-    check(sub_10D7C850, UINT32_MAX, "index out of range");
+    check(sub_10D7C850, UINT32_MAX - 1, "index out of range");
     setup();
     swap_table = 1;
-    check(sub_10D7C850, UINT32_MAX, "table replaced");
+    check(sub_10D7C850, UINT32_MAX - 1, "table replaced");
     setup();
     hole = LAST + 4;
-    check(sub_10D7C850, UINT32_MAX, "slot unreadable");
+    check(sub_10D7C850, UINT32_MAX - 1, "slot unreadable");
     setup();
     MEM32(LAST) = UINT32_MAX - 1;
-    check(sub_10D7C850, UINT32_MAX, "empty link");
+    check(sub_10D7C850, UINT32_MAX - 1, "empty link");
     setup();
     MEM32(LAST + 4)++;
-    check(sub_10D7C850, UINT32_MAX, "wrong bucket");
+    check(sub_10D7C850, UINT32_MAX - 1, "wrong bucket");
     setup();
     MEM32(LAST) = 3;
     MEM8(KEY + 1) = 'c';
-    check(sub_10D7C850, UINT32_MAX, "cycle");
+    check(sub_10D7C850, UINT32_MAX - 1, "cycle");
     setup();
     MEM32(BASE + 4) = 0x8000000fu;
-    check(sub_10D7C850, UINT32_MAX, "invalid capacity");
-    check(sub_10D7C850, UINT32_MAX, NULL);
+    check(sub_10D7C850, UINT32_MAX - 1, NULL);
+    setup();
+    hole = HEAD + 4;
+    check(sub_10D7C850, UINT32_MAX - 1, NULL);
+    hole = OWNER;
+    check(sub_10D7C850, UINT32_MAX - 1, NULL);
+    hole = BASE + 4;
+    check(sub_10D7C850, UINT32_MAX - 1, NULL);
+    setup();
+    MEM32(HEAD) = 19;
+    check(sub_10D7C850, UINT32_MAX - 1, "index out of range");
+    check(sub_10D7C850, UINT32_MAX - 1, NULL);
     assert(reports == 8);
+    write_result(eax);
+    assert(!updates && !inserts);
+    write_result(UINT32_MAX);
+    assert(!updates && inserts == 1);
+    write_result(3);
+    assert(updates == 1 && inserts == 1);
     puts("PASS: baseline VA 90cf0e50, valid chains, corrupt links, handoff, bounded diagnostics");
 }

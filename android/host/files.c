@@ -38,6 +38,7 @@ static mount_t mounts[8];
 static int mount_count;
 static char game_root[1024], data_root[1024], overlay_root[1024];
 static zm_mount *game_zip;
+static zm_mount *voices_zip; /* Private to Bink. Never searched by the guest file system. */
 static int zip_lookup(const char *windows_path, const zm_entry **entry, int localized_movies);
 #ifndef UT3_BIN
 #define UT3_BIN "SP/Builds/Binaries"
@@ -929,6 +930,11 @@ int void_files_init(const char *game, const char *data)
         void_log("[void] game root %s is missing", game_root);
         return 0;
     }
+    voices_zip = zm_from_env("voices");
+    if (voices_zip)
+        void_log("[bink-voice] mounted voices archive (%zu entries)", zm_count(voices_zip));
+    else if (getenv("PORT_MOUNT_VOICES") && *getenv("PORT_MOUNT_VOICES"))
+        void_log("[bink-voice] voices archive unavailable, using profile and game files");
     return 1;
 }
 
@@ -1713,6 +1719,69 @@ static int game_asset_source(const char *path, obb_file *file)
     struct stat st;
     if (fstat(fd, &st) || !S_ISREG(st.st_mode)) { close(fd); return 0; }
     *file = (obb_file){.fd = fd, .size = (uint64_t)st.st_size};
+    return 1;
+}
+
+/* An explicitly mounted voice pack takes precedence over loose profile files
+ * and game assets. The audio buffer owns the duplicate until movie_voice_close.
+ * The launcher owns the archive descriptor. All WAV reads use pread at bias. */
+static int movie_voice_from_zip(const char *wav, obb_file *file)
+{
+    if (!voices_zip) return 0;
+    char relative[160];
+    snprintf(relative, sizeof relative, "SP/Content/BinkMovies/%s", wav);
+    const zm_entry *entry = zm_find(voices_zip, relative);
+    if (!entry) return 0;
+    /* zm_open checked the stored range against the archive size. Sidecar
+     * entries have no directly readable range inside the ZIP. */
+    if (!(entry->flags & ZM_SIDECAR) && entry->size && entry->offset <= INT64_MAX &&
+        entry->size <= INT64_MAX - entry->offset) {
+        int fd = fcntl(zm_fd(voices_zip), F_DUPFD_CLOEXEC, 0);
+        if (fd >= 0) {
+            *file = (obb_file){.fd = fd, .bias = entry->offset, .size = entry->size};
+            void_log("[bink-voice] voices archive: %s (%llu bytes)", relative, (unsigned long long)entry->size);
+            return 1;
+        }
+        void_log("[bink-voice] cannot duplicate descriptor for %s: %s", relative, strerror(errno));
+    } else {
+        void_log("[bink-voice] no readable stored WAV for %s, checking profile and game files", relative);
+    }
+    return 0;
+}
+
+int void_bs2_movie_voice_source(uint32_t name, obb_file *file)
+{
+    const char *language = getenv("PORT_MOVIE_VOICE_LANGUAGE");
+    if (!name || !language || strcmp(language, "rus")) return 0;
+    char movie[WIN_MAX_PATH];
+    unsigned at = 0;
+    for (; at < sizeof movie; ++at) {
+        if (name > UINT32_MAX - at || !void_vm_readable(name + at, 1)) return 0;
+        char ch = MEM8(name + at);
+        movie[at] = ch >= 'A' && ch <= 'Z' ? (char)(ch + 'a' - 'A') : ch == '/' ? '\\' : ch;
+        if (!ch) break;
+    }
+    if (at == sizeof movie) return 0;
+    const char *leaf = strrchr(movie, '\\');
+    leaf = leaf ? leaf + 1 : movie;
+    if (!bink_basename(leaf, strlen(leaf))) return 0;
+    char wav[120], path[2048];
+    snprintf(wav, sizeof wav, "%.*s_rus.wav", (int)strlen(leaf) - 4, leaf);
+    if (movie_voice_from_zip(wav, file)) return 1;
+    snprintf(path, sizeof path, "%s/BinkMovies/%s", data_root, wav);
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    if (fd >= 0) {
+        struct stat st;
+        if (!fstat(fd, &st) && S_ISREG(st.st_mode)) {
+            *file = (obb_file){.fd = fd, .size = (uint64_t)st.st_size};
+            void_log("[bink-voice] profile: %s", wav);
+            return 1;
+        }
+        close(fd);
+    }
+    snprintf(path, sizeof path, "C:\\Games\\BioShock2\\SP\\Content\\BinkMovies\\%s", wav);
+    if (!game_asset_source(path, file)) return 0;
+    void_log("[bink-voice] game: %s", wav);
     return 1;
 }
 
@@ -2692,6 +2761,11 @@ static uint32_t create_file(const char *path, uint32_t access, uint32_t disposit
         uint32_t code = void_errno_to_win32(e);
         if (e == ENOENT && !parent_ok) code = ERROR_PATH_NOT_FOUND_;
         if (e == EISDIR) code = ERROR_ACCESS_DENIED_;
+        if (plain_read && profile_save_path(host)) {
+            char detail[64];
+            snprintf(detail, sizeof detail, "errno=%d win32=%u", e, code);
+            save_fs_log("open-failed", host, detail);
+        }
         VLOG("[void] CreateFile(%s -> %s) failed: %s", path, host, strerror(e));
         free(host);
         *error = code;

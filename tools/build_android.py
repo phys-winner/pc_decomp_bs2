@@ -664,14 +664,6 @@ _sprite_def = '    edx = MEM32(ecx); /* 0x10D83467: mov edx, dword ptr [ecx] */'
 SEAMS.append((0x10D83467, _sprite_def,
               '    if (!ecx) { extern void void_bs2_flash_orphan(uint32_t); void_bs2_flash_orphan(esi); eax = 0xFFFFFFFFu; MEM32(ebp + (-0x4)) = eax; '
               'if (!edi) goto L_10D83537; goto L_10D8351A; }\n' + _sprite_def))
-# W24 QA proposal: original guest body and default behavior retained.
-# BS2 final tonemap and post-effect context only; independent of the BS1 hooks gate.
-SEAMS += [
-    (0x10CDEE54, '    RECOMP_CALL(sub_10CD2A70); /* 0x10CDEE54: call 0x10cd2a70 */',
-     '    { extern void void_bioshock_resolve_quad10(void); RECOMP_CALL(void_bioshock_resolve_quad10); }'),
-    (0x10CDEE67, '    RECOMP_CALL(sub_10CE84D0); /* 0x10CDEE67: call 0x10ce84d0 */',
-     '    { extern void void_bioshock_post_effect_context10(void); RECOMP_CALL(void_bioshock_post_effect_context10); }'),
-]
 # Soft sprites (mist, smoke) that the game fades where they meet a wall also fade where they meet the camera; the game
 # gives their shader FadeInDistance 0, and a sprite drifting through the camera plane lit the whole screen at once.
 SEAMS.append((0x10C9E584, '    _xmm[0].u64[0] = MEM32(eax + 0x1C); _xmm[0].u64[1] = 0; /* 0x10C9E584: movss xmm0, dword ptr [eax + 0x1c] */',
@@ -689,6 +681,33 @@ _sheet_root = '    eax = MEM32(esi + 0x4); /* 0x10A50A9A: mov eax, dword ptr [es
 SEAMS.append((0x10A50A9A, _sheet_root, '    if (!MEM32(esi + 0x4)) { extern void void_bs2_sheet_sorted(uint32_t); void_bs2_sheet_sorted(MEM32(esi + 0x8)); }\n' + _sheet_root))
 _sheet_done = '    ebx = 0; /* 0x10A50AAC: xor ebx, ebx */'
 SEAMS.append((0x10A50AAC, _sheet_done, '    { extern void void_bs2_sheet_sorted(uint32_t); void_bs2_sheet_sorted(edi); }\n' + _sheet_done))
+# FFileManagerGroupWindows::GetSaves (10933700). If an enumerated .bsb cannot be
+# opened, the original 1627 return makes 10AAE7D0 discard every other slot too.
+# At 109337FA the callee has popped its arguments and no reader or local strings
+# exist. 109337A0 reloads the file manager and current name offset. On a second
+# failure skip straight to both index increments, leaving the success destructors
+# and the final filename-array cleanup on their original paths.
+_save_begin = '    MEM32(ebp + (-0x20)) = edi; /* 0x1093378D: mov dword ptr [ebp - 0x20], edi */'
+_save_null = '    if (CMP_EQ(_flag_a, _flag_b)) goto L_1093391E; /* 0x109337FA: je 0x1093391e */'
+_save_advance = '    eax = MEM32(ebp + (-0x20)); /* 0x109338E4: mov eax, dword ptr [ebp - 0x20] */'
+SEAMS += [
+    (0x1093378D, _save_begin, _save_begin + '\n    uint32_t save_retry = 0xFFFFFFFFu, save_skipped = 0;'),
+    (0x109337FA, _save_null, _save_null.replace('goto L_1093391E;', """{
+        extern void void_log(const char *, ...);
+        uint32_t slot = MEM32(ebp - 0x20), count = MEM32(ebp - 0x18);
+        if (save_retry != slot) {
+            save_retry = slot;
+            goto L_109337A0;
+        }
+        ++save_skipped;
+        if (save_skipped <= 8 || save_skipped == count)
+            void_log("[save-list] cannot open slot %u/%u after retry, skipped=%u", slot + 1, count, save_skipped);
+        if (save_skipped == count) goto L_1093391E;
+        goto L_109338E4;
+    }""")),
+    (0x109338E4, _save_advance, 'L_109338E4:\n' + _save_advance),
+]
+
 # The "Saving" screen: its thread stops only 3.0 s after the start time it has just stored in [esi + 0x48], and SaveGame
 # waits for that thread (bioshock_stream_suspend.c void_bs2_saving_screen_start).
 _saving_start = '    PUSH32(esp, ecx); /* 0x10F1E99B: push ecx */'
@@ -787,6 +806,17 @@ for _skin_va in (0x10C6A6F0, 0x10C6A9E0):
 # android/host/bioshock_bink_yuv.c.
 _yuv_first = '    PUSH32(esp, ebp); /* 0x18008000: push ebp */'
 SEAMS.append((0x18008000, _yuv_first, '    { extern int void_bs2_bink_yuv_row(void); RECOMP_REGS_OUT(); if (void_bs2_bink_yuv_row()) { RECOMP_REGS_IN(); return; } }\n' + _yuv_first))
+
+# Optional external movie voices: the actual HBINK returned by BinkOpen and
+# the filled extent of each DirectSound lock, before the driver unlocks it.
+_movie_open = '    esp = ebp; /* 0x18012677: mov esp, ebp */'
+_movie_unlock = '    PUSH32(esp, edx); /* 0x1800EA66: push edx */'
+SEAMS += [
+    (0x18012677, _movie_open,
+     '    { extern void void_bs2_movie_voice_open(uint32_t, uint32_t, uint32_t); void_bs2_movie_voice_open(eax, MEM32(ebp + 8), MEM32(ebp + 0xC)); }\n' + _movie_open),
+    (0x1800EA66, _movie_unlock,
+     '    { extern void void_bs2_movie_voice_write(uint32_t, uint32_t, uint32_t); if (ecx == 0x18017220u) void_bs2_movie_voice_write(ebx, edi, edx); }\n' + _movie_unlock),
+]
 
 # Walks over all actors / physics bodies / visibility zones: step over the elements without work and prefetch the next
 # ones (android/host/bioshock_loop_skip.c, BIOSHOCK_LOOP_SKIP: 0 lifted, 1 on, 2 compare).
@@ -1026,14 +1056,31 @@ SEAMS += [(_pc, _line, '    { extern void void_bs2_prefetch_%s; void_bs2_prefetc
     (0x10D99A50, '    eax = MEM32(ecx); /* 0x10D99A50: mov eax, dword ptr [ecx] */', 'flash_show(uint32_t, uint32_t, uint32_t)', 'flash_show(MEM32(ecx), edi, MEM32(ecx + 0x4))'),
     (0x10D999E6, '    eax = MEM32(edi); /* 0x10D999E6: mov eax, dword ptr [edi] */', 'flash_advance(uint32_t, uint32_t, uint32_t)', 'flash_advance(MEM32(edi), esi, ebx)'))]
 
-# Flash member lookup. Fall through once with the checked home slot and mask.
-# A jump here has already reloaded the table and passed RECOMP_BACKEDGE (possible handoff).
+# Flash member lookup. Both callers treat a negative result as a miss, but
+# only a clean miss (-1) may insert. A rejected table (-2) skips insertion
+# before the writer pushes its arguments, then runs the usual destructors.
+_flash_owner = '    esi = ecx; /* 0x10D7C855: mov esi, ecx */'
+_flash_header = '    eax = MEM32(esi); /* 0x10D7C897: mov eax, dword ptr [esi] */'
 _flash_chain = 'L_10D7C8C0:'
-SEAMS.append((0x10D7C8C0, _flash_chain,
-    '    const uint32_t chain_base = edi - 8u - 28u * esi, chain_mask = ecx;\n'
-    '    uint32_t chain_steps = 0;\n' + _flash_chain + '\n'
-    '    { extern int void_bs2_flash_link(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);\n'
-    '      if (chain_steps++ && !void_bs2_flash_link(edx, chain_base, chain_mask, ebx, esi, edi, chain_steps)) goto L_10D7C915; }'))
+_flash_write = '    /* test eax, eax */ /* 0x10D8050D: test eax, eax */'
+SEAMS += [
+    (0x10D7C855, _flash_owner, _flash_owner +
+     '\n    int lookup_invalid = 0;\n'
+     '    { extern int void_vm_readable(uint32_t, uint32_t); if (!void_vm_readable(esi, 4)) { lookup_invalid = 1; goto L_10D7C85F; } }'),
+    (0x10D7C897, _flash_header,
+     '    { extern int void_bs2_flash_home(uint32_t, uint32_t);\n'
+     '      if (!void_bs2_flash_home(esi, ebx)) { esp += 12; lookup_invalid = 1; goto L_10D7C915; } }\n' + _flash_header),
+    (0x10D7C8C0, _flash_chain,
+     '    const uint32_t chain_base = edi - 8u - 28u * esi, chain_mask = ecx;\n'
+     '    uint32_t chain_steps = 0;\n' + _flash_chain + '\n'
+     '    { extern int void_bs2_flash_link(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);\n'
+     '      if (chain_steps++ && !void_bs2_flash_link(edx, chain_base, chain_mask, ebx, esi, edi, chain_steps)) '
+     '{ lookup_invalid = 1; goto L_10D7C915; } }'),
+    (0x10D8050D, _flash_write, '    if (eax == 0xFFFFFFFEu) goto L_10D80536;\n' + _flash_write),
+]
+for _miss_pc in (0x10D7C85F, 0x10D7C917):
+    _miss = '    eax = eax | 0xFFFFFFFFu; /* 0x%08X: or eax, 0xffffffff */' % _miss_pc
+    SEAMS.append((_miss_pc, _miss, _miss + '\n    if (lookup_invalid) eax = 0xFFFFFFFEu;'))
 
 # FName from a string (android/host/bioshock_names.c, BIOSHOCK_NAME_FIND 0/1/2): the walk of the hash chain starts at the entry it will find.
 _text = '    esi = MEM32(ebx * 4 + 0x119A9360); /* 0x10D15986: mov esi, dword ptr [ebx*4 + 0x119a9360] */'

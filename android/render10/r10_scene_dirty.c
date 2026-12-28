@@ -65,6 +65,12 @@ static int listed(uint64_t hash, shape *s)
     return 1;
 }
 
+int r10_rigid_position_row(uint64_t hash)
+{
+    shape s;
+    return listed(hash, &s) && s.moves == STAYS ? (int)s.row : 0;
+}
+
 static float half_float(uint32_t h)
 {
     uint32_t e = h >> 10 & 31, m = h & 1023;

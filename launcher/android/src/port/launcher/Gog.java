@@ -142,8 +142,9 @@ final class Gog {
             Info current = inspect(context, info.setup);
             if (!current.id.equals(info.id) || !current.files.equals(info.files)) throw new Failure(Failure.CHANGED, info.setup.getPath());
             String source = info.setup.getCanonicalPath();
-            for (String suffix : new String[] {"", Install.PART, Install.OLD}) {
-                String destination = new File(target.getPath() + suffix).getCanonicalPath();
+            File staged = Install.sibling(target, Install.PART), old = Install.sibling(target, Install.OLD);
+            for (File folder : new File[] {target, staged, old}) {
+                String destination = folder.getCanonicalPath();
                 if (source.equals(destination) || source.startsWith(destination + File.separator))
                     throw new Failure(Failure.UNSAFE, info.setup.getPath());
             }
@@ -153,7 +154,6 @@ final class Gog {
             if (conflict != null) throw new IOException(conflict);
             long required = total + (64L << 20), free = Storage.free(target.getParentFile());
             if (free < required) throw new Failure(Failure.FULL, null, required, free);
-            File staged = new File(target.getPath() + Install.PART), old = new File(target.getPath() + Install.OLD);
             if (staged.exists() || Install.isLink(staged) || old.exists() || Install.isLink(old))
                 throw new Failure(Failure.READ_ONLY, "Reserved import path already exists: " + staged + " / " + old);
             File parent = staged.getParentFile();

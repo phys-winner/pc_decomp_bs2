@@ -24,6 +24,13 @@ final class Loadout {
     }
     int count(int kind) { return items[kind].length; }
     int current(int kind) { return current[kind]; }
+    /** The star in the native list identifies ActiveAbility, including upgraded plasmids. */
+    boolean telekinesisEquipped() {
+        int slot = current[PLASMIDS];
+        if (slot < 0) return false;
+        String id = items[PLASMIDS][slot];
+        return id.startsWith("Telekinesis") || id.startsWith("PlayerTelekinesis");
+    }
     /** The slot a step away from the current one, round the end; -1 without a second item. */
     int step(int kind, int direction) {
         if (count(kind) < 2) return -1;

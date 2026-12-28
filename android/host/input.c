@@ -2474,7 +2474,7 @@ static void touch_actions_locked(uint32_t mask)
 #else
                 0,0,32,'C','F',0,0,27,0x7B,0x7A,'Q','L','M',
                 0x70,0x71,0x72,0x73,0x74,0x75,0xDD,'T','Z',0xA0,   /* bit 22: Shift = GunButtAndDash, melee */
-                'R',0xA2,'B','M',0,0,0,0,0
+                'R',0xA2,'B',0xA4,0,0,0,0,0  /* bit 26: left Alt = TKShield, M = ShowHelp remains on bit 12 */
 #endif
             };
 #if !BS2_BS1_HOOKS

@@ -7,9 +7,11 @@
  * an output is attached), so streaming code sees DirectSound's timing. */
 #define _GNU_SOURCE
 #include "com.h"
+#include "bioshock_movie_voice.h"
 #include <errno.h>
 #include <math.h>
 #include <time.h>
+#include <unistd.h>
 
 #define DS_OK 0u
 #define DSERR_INVALIDPARAM 0x80070057u
@@ -63,6 +65,7 @@ struct dsbuf {
      * Without a refill in time the ring replays old PCM, heard as crackle. */
     uint32_t fresh, refills, stall_ticks, min_fresh;
     uint64_t stale_frames, stalled_frames;
+    movie_voice *voice;
     dsbuf_t *next;
 };
 
@@ -326,6 +329,76 @@ static void facet_unregister(facet_t *facet)
     void_com_release(&facet->com);
 }
 
+static int movie_voice_read(const obb_file *file, uint64_t offset, void *target, size_t size)
+{
+    if (offset > file->size || size > file->size - offset) return 0;
+    for (size_t done = 0; done < size; ) {
+        ssize_t got = pread(file->fd, (char *)target + done, size - done, (off_t)(file->bias + offset + done));
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) return 0;
+        done += (size_t)got;
+    }
+    return 1;
+}
+
+static void movie_voice_close(dsbuf_t *b)
+{
+    if (!b->voice) return;
+    close(b->voice->file.fd);
+    free(b->voice);
+    b->voice = NULL;
+}
+
+/* BS2 BinkOpen, after it has dropped failed tracks. Only attach to the
+ * DirectSound buffer that this movie actually opened. All calls and releases
+ * are serialized by the guest machine. The mixer never owns or reads the WAV. */
+extern int void_bs2_movie_voice_source(uint32_t name, obb_file *file);
+void void_bs2_movie_voice_open(uint32_t bink, uint32_t name, uint32_t flags)
+{
+    if ((flags && flags != 0x4000u) || !bink || !void_vm_readable(bink, 0x158) ||
+        MEM32(bink + 0x124) != 1) return;
+    uint32_t sound = MEM32(bink + 0x154);
+    if (!sound || !void_vm_readable(sound, 0x168) || MEM32(sound + 0x164) != 0x18017220u) return;
+    uint32_t guest = MEM32(sound + 0x58);
+    dsbuf_t *b = buffers;
+    while (b && b->com.guest != guest) b = b->next;
+    if (!b || b->primary || b->voice || b->bits != 16 || b->rate != 44100 ||
+        (b->channels != 1 && b->channels != 2) || b->block != 2 * b->channels) return;
+    obb_file file;
+    if (!void_bs2_movie_voice_source(name, &file)) return;
+    movie_voice *voice = calloc(1, sizeof *voice);
+    if (!voice || !movie_voice_init(voice, file, MEM32(bink + 8), MEM32(bink + 0x14), MEM32(bink + 0x18))) {
+        void_log("[bink-voice] rejected incompatible WAV, buffer=%08X", guest);
+        free(voice);
+        close(file.fd);
+        return;
+    }
+    b->voice = voice;
+    void_log("[bink-voice] open rus buffer=%08X movie_frames=%u pcm_frames=%u channels=%u->%u",
+             guest, MEM32(bink + 8), voice->frames, voice->channels, b->channels);
+}
+
+/* Bink 0x1800EA66, just before its sound driver receives the number of bytes
+ * written. A generic DirectSound Unlock can also be clearing the ring and
+ * reports the entire requested lock, so it cannot drive the dubbing cursor. */
+void void_bs2_movie_voice_write(uint32_t bink, uint32_t sound, uint32_t bytes)
+{
+    uint32_t guest = MEM32(sound + 0x58);
+    dsbuf_t *b = buffers;
+    while (b && b->com.guest != guest) b = b->next;
+    if (!b || !b->voice || !bytes) return;
+    uint32_t target = MEM32(sound + 0xB8), frame = MEM32(bink + 0xC);
+    int first = !b->voice->last_frame;
+    if (bytes > MEM32(sound + 0xB4) || bytes > b->size || target < b->data ||
+        target - b->data > b->size - bytes || (target & 1) || bytes % b->block ||
+        !movie_voice_fill(b->voice, frame, (int16_t *)GPTR(target), bytes / b->block, b->channels)) {
+        void_log("[bink-voice] keeping original track, buffer=%08X frame=%u bytes=%u", guest, frame, bytes);
+        movie_voice_close(b);
+    } else if (first) {
+        void_log("[bink-voice] queued rus buffer=%08X frame=%u bytes=%u", guest, frame, bytes);
+    }
+}
+
 static void buffer_destroy(void_com_object *o)
 {
     dsbuf_t *b = (dsbuf_t *)o;
@@ -335,6 +408,7 @@ static void buffer_destroy(void_com_object *o)
     pthread_mutex_unlock(&mix_lock);
     facet_unregister(&b->f3d);
     facet_unregister(&b->notify);
+    movie_voice_close(b);
     if (b->data) void_gfree(b->data);
     free(b);
 }
@@ -712,6 +786,7 @@ COM_METHOD(ds, DuplicateSoundBuffer, 3)
     dsbuf_t *src = buffer_of(ARG(1));
     dsbuf_t *b = (dsbuf_t *)calloc(1, sizeof *b);
     *b = *src;
+    b->voice = NULL;
     memset(&b->com, 0, sizeof b->com);
     memset(&b->f3d, 0, sizeof b->f3d);
     memset(&b->notify, 0, sizeof b->notify);

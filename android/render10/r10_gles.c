@@ -94,8 +94,9 @@ static __thread int gl_warm_thread;   /* the background program worker (gl_warm_
 /* Draw-state shadow. The draw path sent every binding on every draw (glUseProgram, a format and a binding per
  * vertex attribute, every vertex buffer, uniform range, texture and sampler), and the GL drivers revalidate
  * whatever is touched, repeats included. gles_draw now skips a call whose arguments equal what the previous
- * draw left in this context. Every other entry point of the backend starts with gl_current(), which forgets the
- * shadow, so copies, clears, uploads, the present pass and FSR can bind what they like.
+ * draw left in this context. gl_current() invalidates the shadow so texture uploads, copies, clears, the present
+ * pass and FSR can bind what they like. Queries and writes through GL_COPY_WRITE_BUFFER leave draw bindings
+ * alone. Replaying all of them after each buffer update defeats the cache in scenes with many particles.
  * BIOSHOCK_R10_DEBUG bit 28 sends everything again (A/B). */
 #define DRAW_UBO_BINDINGS 128
 #define DRAW_UNITS 64
@@ -117,13 +118,18 @@ static void draw_active_texture(GLuint unit)
     if (draw_shadow.active != GL_TEXTURE0 + unit) { glActiveTexture(GL_TEXTURE0 + unit); draw_shadow.active = GL_TEXTURE0 + unit; }
 }
 
-static void gl_current(void)
+static void gl_current_preserve_bindings(void)
 {
-    draw_shadow.valid = 0;   /* gles_draw keeps its values when it was the previous GL work (see there) */
     if (gt.started) return;  /* the worker has the context */
     if (egl_context == EGL_NO_CONTEXT || eglGetCurrentContext() == egl_context) return;
     EGLSurface s = egl_surface != EGL_NO_SURFACE ? egl_surface : egl_pbuffer;
     if (!eglMakeCurrent(egl_display, s, s, egl_context)) void_fatal("[r10] GL context acquire failed %04X", eglGetError());
+}
+
+static void gl_current(void)
+{
+    draw_shadow.valid = 0;
+    gl_current_preserve_bindings();
 }
 
 /* threads.c calls this when the guest thread gives up the machine. */
@@ -205,6 +211,8 @@ static int follow_window(void)
 /* ------------------------------------------------------------------ backend objects */
 typedef struct gl_res {
     GLuint id;                   /* buffer or texture */
+    GLuint scaled;               /* spare backing of a scaled swap-chain buffer */
+    struct gl_view *views;
     GLenum target;
     GLenum internal, format, type;
     int compressed, decoded, convert;   /* decoded: BC stored as RGBA8; convert: CPU conversion of uploads */
@@ -226,7 +234,7 @@ typedef struct gl_res {
     uint64_t bytes_after;        /* the place in the worker's ring behind the last write into this buffer */
 } gl_res;
 
-typedef struct gl_view { GLuint tex; GLenum target; int level, layer, layers, base, levels; int depth_stencil; } gl_view;
+typedef struct gl_view { GLuint tex; GLenum target; int level, layer, layers, base, levels; int depth_stencil; struct gl_view *next; } gl_view;
 /* id: the game's sampler; raw: sRGB decode off; nearest: NEAREST min and mag. linear: min, mag or mip. */
 typedef struct gl_sampler { GLuint id, raw, nearest; int compare, linear; } gl_sampler;
 typedef struct gl_shader {
@@ -1800,7 +1808,7 @@ void r10_gles_buffer_reuse(r10_device *d, r10_resource *r, uint32_t lo, uint32_t
     struct dyn_store *s = g->dyn;
     ++round_stats.maps;
     if (!r10_spans_hit(&s->written, lo, hi)) { r10_spans_add(&s->written, lo, hi); return; }
-    gl_current();
+    gl_current_preserve_bindings();
     pictures.on = 1;
     while (pictures_pop(0)) {}
     ++round_stats.rounds;
@@ -1896,7 +1904,7 @@ void r10_gles_buffer_discard(r10_device *d, r10_resource *r)
 {
     gl_res *g = r && r->be ? (gl_res *)r->be : NULL;
     if (!g || !g->dyn || r10_gles_upload_legacy()) return;
-    gl_current();
+    gl_current_preserve_bindings();
     const void *shadow = r->shadow ? (const void *)GPTR(r->shadow) : NULL;
     int gpu = g->gpu_bound, lazy = gles_lazy(r, g);
     dyn_rotate(g, lazy ? NULL : shadow);
@@ -1955,6 +1963,7 @@ static void gles_resource_destroy(r10_device *d, r10_resource *r)
         else if (g->id) glDeleteBuffers(1, &g->id);
     }
     else if (g->id) { forget_fbos_of(g->id); glDeleteTextures(1, &g->id); }
+    if (g->scaled) { forget_fbos_of(g->scaled); glDeleteTextures(1, &g->scaled); }
     free(g->data);
     free(g->verify_data);
     free(g->fresh);
@@ -1993,8 +2002,6 @@ static void gles_resource_update(r10_device *d, r10_resource *r, uint32_t sub, u
 {
     gl_res *g = res_be(r);
     if (!g) return;
-    gl_current();
-    if (r->desc.dim != R10_DIM_BUFFER) { late_clears_of(r); depth_copy_used(r); }
     if (r->desc.dim == R10_DIM_BUFFER) {
         if (g->data) {
             if (data && w) memcpy(g->data + x, data, w);
@@ -2003,12 +2010,18 @@ static void gles_resource_update(r10_device *d, r10_resource *r, uint32_t sub, u
             return;
         }
         if (r->desc.bind & D3D10_BIND_CONSTANT_BUFFER) return;
+        /* Only the scratch binding changes. The draw compares the actual backing name and offset
+         * again, including after a stream rotation. Constant buffers above only touched CPU memory. */
+        gl_current_preserve_bindings();
         if (d->verify_stream && !g->verify_data && dynamic_geom(r))
             g->verify_data = calloc(1, r->desc.width);
         if (dynamic_geom(r) && !r10_gles_upload_legacy() && persist_update(d, g, r, x, w, data)) return;
         legacy_buffer_update(d, g, r, x, w, data);
         return;
     }
+    gl_current();
+    late_clears_of(r);
+    depth_copy_used(r);
     if (r->desc.usage == D3D10_USAGE_STAGING || !g->id || !w) return;
     uint64_t req = (uint64_t)(row_pitch ? row_pitch : 1) * (h ? h : 1) * (depth ? depth : 1);
     upload_add(d, r, req, req, 0, 0);
@@ -2062,7 +2075,7 @@ static int copy_blit(void)
     return mode;
 }
 
-static int blit_texture(GLuint from, GLint from_level, GLint sx, GLint sy, GLuint to, GLint to_level, GLint x, GLint y, GLsizei w, GLsizei h, int whole, GLenum format)
+static int blit_texture(GLuint from, GLint from_level, GLint sx, GLint sy, GLuint to, GLint to_level, GLint x, GLint y, GLsizei w, GLsizei h, GLsizei dw, GLsizei dh, int whole, GLenum format)
 {
     static GLuint fbo[2];
     static const GLenum color = GL_COLOR_ATTACHMENT0;
@@ -2077,7 +2090,8 @@ static int blit_texture(GLuint from, GLint from_level, GLint sx, GLint sy, GLuin
     glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, color, GL_TEXTURE_2D, to, to_level);
     if (scissor) glDisable(GL_SCISSOR_TEST);
     if (whole) glInvalidateFramebuffer(GL_DRAW_FRAMEBUFFER, 1, &color);
-    glBlitFramebuffer(sx, sy, sx + w, sy + h, x, y, x + w, y + h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glBlitFramebuffer(sx, sy, sx + w, sy + h, x, y, x + dw, y + dh, GL_COLOR_BUFFER_BIT,
+                      dw == w && dh == h ? GL_NEAREST : GL_LINEAR);
     if (scissor) glEnable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)read);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)draw);
@@ -2202,7 +2216,7 @@ static void gles_copy(r10_device *d, r10_resource *dst, uint32_t dst_sub, uint32
         uint32_t lw, lh, ld;
         r10_subresource_size(dst, dst_sub, &lw, &lh, &ld);
         int whole = !x && !y && w >= lw && h >= lh;
-        if ((!whole || copy_blit() > 1) && blit_texture(gs->id, (GLint)smip, (GLint)sx, (GLint)sy, gd->id, (GLint)dmip, (GLint)x, (GLint)y, (GLsizei)w, (GLsizei)h, whole, gs->internal)) return;
+        if ((!whole || copy_blit() > 1) && blit_texture(gs->id, (GLint)smip, (GLint)sx, (GLint)sy, gd->id, (GLint)dmip, (GLint)x, (GLint)y, (GLsizei)w, (GLsizei)h, (GLsizei)w, (GLsizei)h, whole, gs->internal)) return;
     }
     glCopyImageSubData(gs->id, st, (GLint)smip, (GLint)sx, (GLint)sy, (GLint)(gs->target == GL_TEXTURE_3D ? sz : slayer),
                        gd->id, dt, (GLint)dmip, (GLint)x, (GLint)y, (GLint)(gd->target == GL_TEXTURE_3D ? z : dlayer),
@@ -2246,10 +2260,21 @@ static int gles_view_create(r10_device *d, r10_view *v)
     gv->base = (int)v->first_mip;
     gv->levels = (int)v->mips;
     gv->depth_stencil = v->fmt->stencil;
+    if (g && v->res->is_backbuffer) { gv->next = g->views; g->views = gv; }
     v->be = gv;
     return 1;
 }
-static void gles_view_destroy(r10_device *d, r10_view *v) { (void)d; free(v->be); v->be = NULL; }
+static void gles_view_destroy(r10_device *d, r10_view *v)
+{
+    (void)d;
+    if (v->res && v->res->is_backbuffer && v->res->be) {
+        gl_view **link = &res_be(v->res)->views;
+        while (*link && *link != v->be) link = &(*link)->next;
+        if (*link) *link = (*link)->next;
+    }
+    free(v->be);
+    v->be = NULL;
+}
 
 static GLenum gl_address(uint32_t a)
 {
@@ -3230,7 +3255,7 @@ static GLuint view_fbo(r10_view **rtv, uint32_t count, r10_view *dsv)
 }
 
 /* ------------------------------------------------------------------ clears that wait for their pass
- * BIOSHOCK_R10_GLES_CLEAR, 1 (default on a Mali-G51): Direct3D clears each target by itself. A framebuffer for every clear is a render pass for every
+ * BIOSHOCK_R10_GLES_CLEAR, 1 (default on Mali): Direct3D clears each target by itself. A framebuffer for every clear is a render pass for every
  * clear, and the pass that draws then loads what was just cleared back into the tiles: on a Mali-G51 a full-screen quad for the colour and one for
  * depth and stencil. A clear waits instead until its target is bound with others for a draw and happens there, before the first draw.
  * A colour target that is bound alone while a depth buffer of its size waits, or right behind a pass that had both, keeps the depth buffer beside it
@@ -3246,7 +3271,7 @@ static GLuint bound_fbo = 0xFFFFFFFFu;
 static int late_clears_on(void)
 {
     static int on = -1;
-    if (on < 0) on = r10_env_int("BIOSHOCK_R10_GLES_CLEAR", caps.mali_g51, 0, 1);
+    if (on < 0) on = r10_env_int("BIOSHOCK_R10_GLES_CLEAR", caps.mali, 0, 1);
     return on;
 }
 
@@ -3527,12 +3552,15 @@ static int blend_keeps_target(const r10_device *d, const r10_blend_desc *b, int 
     return 1;
 }
 
-static void apply_fixed_state(r10_device *d)
+static void apply_blend_state(r10_device *d)
 {
     r10_state *st = &d->st;
-    if (!applied.valid || applied.blend != st->blend || (st->dirty & (R10_DIRTY_BLEND | R10_DIRTY_BLEND_FACTOR))) {
+    if (!applied.valid || applied.blend != st->blend || (st->dirty & R10_DIRTY_BLEND)) {
         const r10_blend_desc *b = st->blend ? &st->blend->d.blend : &default_blend;
-        for (int i = 0; i < 8 && i < caps.max_draw_buffers; ++i) {
+        /* fbo_for maps holes to GL_NONE. gles_draw invalidates applied on every target
+         * change, so a newly attached slot always gets its masks and blend parameters. */
+        for (int i = 0; (uint32_t)i < st->rtv_count && i < caps.max_draw_buffers; ++i) {
+            if (!st->rtv[i]) continue;
             uint8_t m = b->mask[i];
             int keeps = blend_keeps_target(d, b, i, &m);
             if (b->enable[i] && !keeps) {
@@ -3543,9 +3571,16 @@ static void apply_fixed_state(r10_device *d)
             glColorMaski((GLuint)i, (m & 1) != 0, (m & 2) != 0, (m & 4) != 0, (m & 8) != 0);
         }
         if (b->alpha_to_coverage) glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE); else glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
-        glBlendColor(st->blend_factor[0], st->blend_factor[1], st->blend_factor[2], st->blend_factor[3]);
         applied.blend = st->blend;
     }
+    if (!applied.valid || (st->dirty & R10_DIRTY_BLEND_FACTOR))
+        glBlendColor(st->blend_factor[0], st->blend_factor[1], st->blend_factor[2], st->blend_factor[3]);
+}
+
+static void apply_fixed_state(r10_device *d)
+{
+    r10_state *st = &d->st;
+    apply_blend_state(d);
     if (!applied.valid || applied.depth != st->depth || applied.stencil_ref != st->stencil_ref) {
         const r10_depth_desc *z = st->depth ? &st->depth->d.depth : &default_depth;
         int has_depth = st->dsv != NULL;
@@ -4629,7 +4664,7 @@ static void gles_query_destroy(r10_device *d, r10_query *q)
     (void)d;
     gl_query *g = (gl_query *)q->be;
     if (!g) return;
-    gl_current();
+    gl_current_preserve_bindings();
     if (g->id) glDeleteQueries(1, &g->id);
     if (g->worker && gt.on) gt_query(gt_x_query_free, g->worker);
     if (g->fence) glDeleteSync(g->fence);
@@ -4640,7 +4675,7 @@ static void gles_query_begin(r10_device *d, r10_query *q)
     (void)d;
     gl_query *g = (gl_query *)q->be;
     if (q->type != D3D10_QUERY_OCCLUSION && q->type != D3D10_QUERY_OCCLUSION_PREDICATE) return;
-    gl_current();
+    gl_current_preserve_bindings();
     if (gt.on) {
         if (!g->worker && !(g->worker = (gt_occlusion *)calloc(1, sizeof *g->worker))) return;
         gt_query(gt_x_query_begin, g->worker);
@@ -4653,7 +4688,7 @@ static void gles_query_end(r10_device *d, r10_query *q)
 {
     (void)d;
     gl_query *g = (gl_query *)q->be;
-    gl_current();
+    gl_current_preserve_bindings();
     if ((q->type == D3D10_QUERY_OCCLUSION || q->type == D3D10_QUERY_OCCLUSION_PREDICATE) && g->worker && gt.on && q->issued) {
         ++g->worker->issued;
         gt_query(gt_x_query_end, g->worker);
@@ -4685,7 +4720,7 @@ static int gles_query_poll(r10_device *d, r10_query *q, int flush)
 static int gles_query_poll_inner(r10_query *q, int flush)
 {
     gl_query *g = (gl_query *)q->be;
-    gl_current();
+    gl_current_preserve_bindings();
     if (q->type == D3D10_QUERY_OCCLUSION || q->type == D3D10_QUERY_OCCLUSION_PREDICATE) {
         if (g->worker && gt.on) {
             ++gt.asked;
@@ -4709,7 +4744,7 @@ static int gles_query_poll_inner(r10_query *q, int flush)
     return r == GL_ALREADY_SIGNALED || r == GL_CONDITION_SATISFIED;
 }
 
-static void gles_flush(r10_device *d) { (void)d; gl_current(); glFlush(); ++flush_gen; }
+static void gles_flush(r10_device *d) { (void)d; gl_current_preserve_bindings(); glFlush(); ++flush_gen; }
 
 /* ------------------------------------------------------------------ present */
 /* Keep GL_TIME_ELAPSED on offscreen work. Spanning the window pass can fault on Mali. */
@@ -4883,7 +4918,12 @@ static uint8_t *gles_read_region(r10_device *d, r10_resource *r, uint32_t sub, u
     return out;
 }
 
-static void gles_layout_destroy(r10_device *d, r10_layout *l) { (void)d; (void)l; }
+static void gles_layout_destroy(r10_device *d, r10_layout *l)
+{
+    (void)d;
+    /* A subsequent layout can reuse this address for different formats and divisors. */
+    if (draw_shadow.layout == l) draw_shadow.layout = NULL;
+}
 static void gles_state_destroy(r10_device *d, r10_state_object *s)
 {
     (void)d;
@@ -4976,9 +5016,75 @@ static int sgsr_prepare_run(void)
     return 1;
 }
 
-static int sgsr_upscale(r10_device *d, r10_resource *bb, uint32_t sw, uint32_t sh)
+/* Scale into the other backing of the swap-chain buffer. A copy to a small
+ * texture followed by a filtered blit back serializes the Mali render passes.
+ * Keep the two FBOs alive and publish the completed texture to every view
+ * before the HUD draws. No change of the D3D resource's identity or extent. */
+static GLuint linear_program;
+static GLint linear_rect;
+static int linear_failed;
+static void prepare_linear(void *unused)
 {
-    if (!sgsr_prepare()) return 0;
+    (void)unused;
+    static const char fs_text[] =
+        "#version 320 es\n"
+        "precision highp float;\n"
+        "layout(binding=0) uniform highp sampler2D sourceImage;\n"
+        "uniform vec4 rect;\n"
+        "layout(location=0) out vec4 result;\n"
+        "void main(){ vec2 p=min(gl_FragCoord.xy*rect.xy,rect.zw);"
+        "result=textureLod(sourceImage,p,0.0); }\n";
+    GLuint fs = compile(GL_FRAGMENT_SHADER, fs_text, "bilinear scene");
+    if (fs) {
+        linear_program = link_program(present_vs, fs, "bilinear scene", NULL);
+        glDeleteShader(fs);
+    }
+    if (linear_program) linear_rect = glGetUniformLocation(linear_program, "rect");
+    else linear_failed = 1;
+}
+
+static int linear_scene(r10_resource *bb, gl_res *g, uint32_t sw, uint32_t sh)
+{
+    if (!g->views || g->target != GL_TEXTURE_2D || g->internal != GL_RGBA8 || bb->desc.mips != 1) return 0;
+    if (!linear_program && !linear_failed) gt_call(prepare_linear, NULL);
+    if (!linear_program) return 0;
+    uint32_t w = bb->desc.width, h = bb->desc.height;
+    if (!g->scaled) {
+        glGenTextures(1, &g->scaled);
+        if (!g->scaled) return 0;
+        glBindTexture(GL_TEXTURE_2D, g->scaled);
+        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, (GLsizei)w, (GLsizei)h);
+        R10_LOG("GLES: single-pass bilinear scene %ux%u -> %ux%u", sw, sh, w, h);
+    }
+    int zero = 0;
+    GLenum target = GL_TEXTURE_2D, color = GL_COLOR_ATTACHMENT0;
+    GLuint fbo = fbo_for(&g->scaled, &zero, &zero, &target, 1, 0, 0, 0, 0, 0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+    glDisable(GL_SCISSOR_TEST); glDisable(GL_DEPTH_TEST); glDisable(GL_STENCIL_TEST); glDisable(GL_CULL_FACE);
+    glDisablei(GL_BLEND, 0); glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glInvalidateFramebuffer(GL_DRAW_FRAMEBUFFER, 1, &color);
+    glViewport(0, 0, (GLsizei)w, (GLsizei)h);
+    glBindTexture(GL_TEXTURE_2D, g->id);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glUseProgram(linear_program);
+    glUniform4f(linear_rect, (float)sw / ((float)w * w), (float)sh / ((float)h * h),
+                ((float)sw - 0.5f) / w, ((float)sh - 0.5f) / h);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    bound_fbo = 0xFFFFFFFFu;
+    applied.valid = 0;
+    GLuint previous = g->id;
+    g->id = g->scaled;
+    g->scaled = previous;
+    for (gl_view *view = g->views; view; view = view->next) view->tex = g->id;
+    return 1;
+}
+
+static int scene_upscale(r10_device *d, r10_resource *bb, uint32_t sw, uint32_t sh, int bilinear)
+{
+    if (!bilinear && !sgsr_prepare()) return 0;
     if (!bb) return 1;
     if (trace_capture && trace_pass.open) trace_emit();
     gl_res *g = res_be(bb);
@@ -4986,6 +5092,12 @@ static int sgsr_upscale(r10_device *d, r10_resource *bb, uint32_t sw, uint32_t s
     if (!g || !g->id || sw > w || sh > h) return 0;
     glActiveTexture(GL_TEXTURE0);
     glBindSampler(0, 0);
+    if (bilinear && linear_scene(bb, g, sw, sh)) {
+        /* Rebind the swapped target and restore the guest viewport even
+         * when the first HUD draw reuses the scene's pipeline. */
+        d->st.dirty = R10_DIRTY_ALL;
+        return 1;
+    }
     int srgb = g->internal == GL_SRGB8_ALPHA8;
     if (sgsr_w != sw || sgsr_h != sh || sgsr_srgb != srgb) {
         if (sgsr_scene) glDeleteTextures(1, &sgsr_scene);
@@ -4998,8 +5110,14 @@ static int sgsr_upscale(r10_device *d, r10_resource *bb, uint32_t sw, uint32_t s
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         sgsr_w = sw; sgsr_h = sh; sgsr_srgb = srgb;
     }
-    if (!copy_blit() || srgb || !blit_texture(g->id, 0, 0, 0, sgsr_scene, 0, 0, 0, (GLsizei)sw, (GLsizei)sh, 1, g->internal))
+    if (!copy_blit() || srgb || !blit_texture(g->id, 0, 0, 0, sgsr_scene, 0, 0, 0, (GLsizei)sw, (GLsizei)sh, (GLsizei)sw, (GLsizei)sh, 1, g->internal))
         glCopyImageSubData(g->id, GL_TEXTURE_2D, 0, 0, 0, 0, sgsr_scene, GL_TEXTURE_2D, 0, 0, 0, 0, (GLsizei)sw, (GLsizei)sh, 1);
+    if (bilinear) {
+        /* Source and destination cannot overlap. The scene copy also keeps
+         * filtering at the right/bottom edges inside the rendered pixels. */
+        return blit_texture(sgsr_scene, 0, 0, 0, g->id, 0, 0, 0, (GLsizei)sw, (GLsizei)sh,
+                            (GLsizei)w, (GLsizei)h, 1, g->internal);
+    }
     uint32_t con[8];
     r10_sgsr_constants(con, (float)sw, (float)sh, (float)w, (float)h);
     glDisable(GL_SCISSOR_TEST); glDisable(GL_DEPTH_TEST); glDisable(GL_STENCIL_TEST); glDisable(GL_CULL_FACE);
@@ -5025,9 +5143,11 @@ static int sgsr_upscale(r10_device *d, r10_resource *bb, uint32_t sw, uint32_t s
 
 static int gles_upscale(r10_device *d, int mode, r10_resource *bb, uint32_t sw, uint32_t sh, float sharpness)
 {
+    if (!bb && mode == R10_UPSCALE_BILINEAR) return 1;
     gl_current();
     late_clears_now();
-    if (mode == R10_UPSCALE_SGSR1) return sgsr_upscale(d, bb, sw, sh);
+    if (mode == R10_UPSCALE_SGSR1 || mode == R10_UPSCALE_BILINEAR)
+        return scene_upscale(d, bb, sw, sh, mode == R10_UPSCALE_BILINEAR);
     if (mode != R10_UPSCALE_FSR1 || !fsr_prepare()) return 0;
     if (!bb) return 1;
     /* Capture the last game pass before EASU rewrites the back buffer. */

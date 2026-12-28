@@ -2,6 +2,24 @@
 
 extern uint32_t void_vm_user_top(void);
 
+/* Hashing may hand the VM to another thread. Check the current table and
+ * the complete home slot before the guest reads the header or slot. */
+static int valid_mask(uint32_t base, uint32_t mask)
+{
+    return mask >= 15 && !(mask & (mask + 1u)) &&
+           base + 8ull + 28ull * (mask + 1ull) <= void_vm_user_top();
+}
+
+int void_bs2_flash_home(uint32_t owner, uint32_t hash)
+{
+    if (!void_vm_readable(owner, 4)) return 0;
+    uint32_t base = MEM32(owner);
+    if (!base || !void_vm_readable(base, 8)) return 0;
+    uint32_t mask = MEM32(base + 4);
+    if (!valid_mask(base, mask) || MEM32(base) > mask + 1u) return 0;
+    return void_vm_readable(base + 8u + 28u * (hash & mask), 28);
+}
+
 /* Only collision links reach this check. The home slot can legitimately be
  * empty or displaced. A linked slot must belong to this chain. */
 int void_bs2_flash_link(uint32_t owner, uint32_t base, uint32_t mask, uint32_t hash,
@@ -17,8 +35,7 @@ int void_bs2_flash_link(uint32_t owner, uint32_t base, uint32_t mask, uint32_t h
         reason = "header unreadable";
     else if (MEM32(base + 4) != mask)
         reason = "mask changed";
-    else if (mask < 15 || (mask & (mask + 1u)) ||
-             base + 8ull + 28ull * (mask + 1ull) > void_vm_user_top())
+    else if (!valid_mask(base, mask))
         reason = "invalid capacity";
     else if (index > mask)
         reason = "index out of range";

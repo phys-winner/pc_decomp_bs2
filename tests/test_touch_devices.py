@@ -10,4 +10,5 @@ sources = [app / name for name in ("Bs2TouchControls.java", "Bs2TouchModel.java"
 with tempfile.TemporaryDirectory() as out:
     subprocess.run(["javac", "-nowarn", "-encoding", "UTF-8", "-d", out, "-cp", str(jar), "-sourcepath", str(model),
                     *map(str, model.rglob("*.java")), *map(str, sources)], check=True)
+    subprocess.run(["java", "-cp", out + os.pathsep + str(jar), "org.bioshock2.port.TouchHoldsTest"], check=True)
     sys.exit(subprocess.run(["java", "-cp", out + os.pathsep + str(jar), "org.bioshock2.port.TouchDevicesTest"]).returncode)

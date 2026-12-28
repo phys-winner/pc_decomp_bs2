@@ -43,23 +43,23 @@ def host(tmp_path_factory):
     src.mkdir()
     overlay = (ROOT / "android/app/src/org/bioshock2/port/OverlayPreparer.java").read_text(encoding="utf-8")
     methods = "\n".join(method(overlay, s) for s in [
-        "static Result prepare(", "private static File destination(",
+        "static synchronized Result prepare(", "private static File destination(", "private static boolean sizesMatch(",
         "private static String readStamp(", "private static void writeStamp(",
         "private static void deleteTree(", "private static void deleteQuietly(",
     ])
-    # Keep actual prepare/copy/rename/rollback/stamp code; stub only Android and manifest inputs.
+    # Keep the actual publication, cache validation and recovery code.
     fixture = r'''
-import java.io.*;import java.nio.charset.StandardCharsets;import java.nio.file.*;import java.util.*;
-class AssetManager {}
+import android.content.res.AssetManager;import java.io.*;import java.nio.charset.StandardCharsets;import java.nio.file.*;import java.util.*;
 class GameArchive {static class Item {}}
 class JSONObject {}
 class JSONArray {int length(){return 1;}}
 class Host {
  static final String MANIFEST="manifest",MANIFEST_SHA="sha";
  static final long FREE_MARGIN=50L*1024*1024;
- static String relative="data/файл.bin"; static boolean collision=false; static File game;
+ static String relative="data/файл.bin"; static boolean full=false,failure=false;
+ static int copies; static File stamp,blockStamp;
  interface Progress {void update(int p);}
- static class Result {}
+ static class Result {File directory; String action;}
  static byte[] readAsset(AssetManager a,String p){return "fixture".getBytes(StandardCharsets.UTF_8);}
  static String sha256(byte[] b){return "fixture";}
  static JSONArray filesOf(byte[] b,String t){return new JSONArray();}
@@ -67,62 +67,84 @@ class Host {
  static JSONObject entry(JSONArray a,int i){return new JSONObject();}
  static long sizeOf(JSONObject o){return 3;}
  static String pathOf(JSONObject o){return relative;}
- static boolean sizesMatch(File t,JSONArray a){return false;}
- static boolean sumsMatch(android.content.Context c,String t,File f,JSONArray a){return false;}
- static boolean full=false;
  static long available(File f){return full?0:Long.MAX_VALUE;}
  static long megabytes(long n){return n/1048576;}
- static InputStream openAsset(AssetManager a,String p){return new ByteArrayInputStream(new byte[]{1,2,3});}
- static void report(Progress p,int n)throws IOException {}
- static Result finish(String a,String t,int c,long n,long s,Map<String,GameArchive.Item> m){return new Result();}
+ static InputStream openAsset(AssetManager a,String p){
+    copies++;
+    return new ByteArrayInputStream(failure?new byte[]{1}:new byte[]{1,2,3});
+ }
+ static void report(Progress p,int n)throws IOException {
+    if(n==100&&!stamp.isFile())throw new AssertionError("premature success");
+    if(n==0&&blockStamp!=null)Files.createDirectory(blockStamp.toPath());
+ }
+ static Result finish(File f,String a,String t,int c,long n,long s,Map<String,GameArchive.Item> m){
+    Result r=new Result();r.directory=f;r.action=a;return r;
+ }
 '''
     main = r'''
  public static void main(String[] args)throws Exception {
-   game=new File(new String(Base64.getDecoder().decode(args[0]),StandardCharsets.UTF_8));game.mkdirs();
+   File home=new File(new String(Base64.getDecoder().decode(args[0]),StandardCharsets.UTF_8));home.mkdirs();
+   android.content.Context context=new android.content.Context(home);
+   File target=new File(home,"apk-overlays/fixes-fixture"),data=new File(target,relative);
+   stamp=new File(target,".port-overlay-stamp");
+   File old=new File(home,"apk-overlays/fixes-previous/preserved");
+   old.getParentFile().mkdirs();Files.write(old.toPath(),new byte[]{5});
    String mode=args[1];
    if(mode.equals("full"))full=true;
    if(mode.equals("invalid")){
      for(String p:new String[]{"../escape","/absolute","a\\b","a/../b","C:escape","a//b"}) {
-       boolean refused=false;try{destination(game,p);}catch(IOException ok){refused=true;}
+       boolean refused=false;try{destination(home,p);}catch(IOException ok){refused=true;}
        if(!refused)throw new AssertionError(p);
      }return;
    }
-   if(mode.equals("stale")){File p=new File(game,"overlays/.fixes.partial");p.mkdirs();Files.write(new File(p,"stale").toPath(),new byte[]{4});}
-   if(mode.equals("failure"))collision=true;
-   prepare(new android.content.Context(),game,"fixes",null,null);
-   if(!new File(game,"overlays/fixes/.port-overlay-stamp").isFile())throw new AssertionError("missing stamp");
-   if(new File(game,"overlays/fixes/stale").exists())throw new AssertionError("stale survived");
+   if(mode.equals("stale")){target.mkdirs();Files.write(new File(target,"stale").toPath(),new byte[]{4});}
+   if(mode.equals("failure"))failure=true;
+   if(mode.equals("stampFailure"))blockStamp=new File(target,".port-overlay-stamp.tmp");
+   if(mode.equals("parallel")){
+     java.util.concurrent.FutureTask<Result> other=new java.util.concurrent.FutureTask<>(()->prepare(context,"fixes",null,null));
+     new Thread(other).start();
+     prepare(context,"fixes",null,null);other.get();
+   }else if(!prepare(context,"fixes",null,null).directory.equals(target))throw new AssertionError("wrong directory");
+   if(!new File(target,".port-overlay-stamp").isFile())throw new AssertionError("missing stamp");
+   if(new File(target,"stale").exists()||old.exists())throw new AssertionError("stale copy survived");
+   if(!prepare(context,"fixes",null,null).action.equals("fast")||copies!=1)throw new AssertionError("duplicate copy");
+   if(mode.equals("repair")){
+     Files.write(data.toPath(),new byte[]{9});
+     if(!prepare(context,"fixes",null,null).action.equals("extract"))throw new AssertionError("short file accepted");
+   }
+   if(!Arrays.equals(Files.readAllBytes(data.toPath()),new byte[]{1,2,3}))throw new AssertionError("bad copy");
  }
 }
 '''
-    # Failure injection is at the real rename call, leaving validation untouched.
-    methods = methods.replace("partial.renameTo(target)", "(!collision && partial.renameTo(target))")
     (src / "Host.java").write_text(fixture + methods + main, encoding="utf-8")
     ctx = src / "android/content/Context.java"
     ctx.parent.mkdir(parents=True)
-    # Default package types cannot be imported: use a packaged AssetManager stub.
     asset = src / "android/content/res/AssetManager.java"
     asset.parent.mkdir(parents=True)
     asset.write_text("package android.content.res; public class AssetManager {}", encoding="utf-8")
-    ctx.write_text("package android.content; public class Context {public android.content.res.AssetManager getAssets(){return new android.content.res.AssetManager();}}", encoding="utf-8")
-    p = src / "Host.java"
-    p.write_text(p.read_text(encoding="utf-8").replace("class AssetManager {}", "" ).replace("import java.io.*;", "import android.content.res.AssetManager;import java.io.*;"), encoding="utf-8")
+    ctx.write_text("""package android.content; public class Context {
+      private final java.io.File home;
+      public Context(java.io.File home){this.home=home;}
+      public java.io.File getFilesDir(){return home;}
+      public android.content.res.AssetManager getAssets(){return new android.content.res.AssetManager();}
+    }""", encoding="utf-8")
     run(["javac", "-encoding", "UTF-8", "-d", str(base), *map(str, src.rglob("*.java"))])
     return base
 
 
-@pytest.mark.parametrize("mode", ["normal", "long", "stale", "invalid", "failure", "full"])
+@pytest.mark.parametrize("mode", ["normal", "long", "stale", "invalid", "failure", "stampFailure", "full", "repair", "parallel"])
 def test_overlay_publication(host, tmp_path, mode):
-    game = tmp_path / "game" if mode == "normal" else tmp_path / ("каталог-" + "x" * 80) / ("nested-" + "y" * 80)
-    args = ["java", "-Dstderr.encoding=UTF-8", "-cp", str(host), "Host", encoded(game), mode]
-    if mode not in ("failure", "full"):
+    home = tmp_path / "files" if mode != "long" else tmp_path / ("каталог-" + "x" * 80) / ("nested-" + "y" * 80)
+    args = ["java", "-Dstderr.encoding=UTF-8", "-cp", str(host), "Host", encoded(home), mode]
+    errors = {"failure": "Размер не совпал", "full": "Недостаточно места", "stampFailure": ".port-overlay-stamp.tmp"}
+    if mode not in errors:
         run(args)
     else:
         p = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", timeout=30)
         assert p.returncode != 0
-        assert ("Не удалось установить оверлей fixes." if mode == "failure" else "Недостаточно места") in p.stderr
-        assert not (game / "overlays/fixes/.port-overlay-stamp").exists()
-        assert not (game / "overlays/.fixes.partial").exists()
+        assert errors[mode] in p.stderr
+        assert not (home / "apk-overlays/fixes-fixture").exists()
+        assert (home / "apk-overlays/fixes-previous/preserved").read_bytes() == bytes([5])
 
 
 def test_archive_names_and_both_launchers(tmp_path):
@@ -149,7 +171,7 @@ class ArchiveHost {public static void main(String[] args)throws Exception {
 }}''', encoding="utf-8")
         run(["javac", "-encoding", "UTF-8", "-d", str(classes),
              *[str(src / f"{name}.java") for name in ("Zip", "Failure", "Deflate64")], str(harness)])
-        for i, name in enumerate(["normal.zip", "я" * 100 + ".zip", "a" * 240 + ".zip", "bad.zip"]):
+        for i, name in enumerate(["normal.zip", "я" * 125 + "a.zip", "a" * 251 + ".zip", "bad.zip"]):
             folder = tmp_path / f"input-{number}-{i}" / ("каталог" + "d" * 80) / ("e" * 80)
             folder.mkdir(parents=True)
             archive = folder / name

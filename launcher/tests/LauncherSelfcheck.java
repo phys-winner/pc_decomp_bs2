@@ -45,6 +45,7 @@ public final class LauncherSelfcheck {
         performanceHud(new File(fixtures, "thermal"));
         List<Spec.Distribution> dists = Collections.singletonList(ut3());
         archive(new File(fixtures, "game.zip"), dists, new File(fixtures, "work"));
+        longArchiveTargets(new File(fixtures, "game.zip"), dists, new File(fixtures, "long"));
         archiveMd5(new File(fixtures, "stored.zip"));
         downloadArchives(new File(fixtures, "downloads"));
         zip64(new File(fixtures, "zip64.zip"));
@@ -579,6 +580,35 @@ public final class LauncherSelfcheck {
         new File(recovered.getPath() + Install.OLD, "kept").mkdirs();
         check(Install.recover(recovered) && recovered.isDirectory() && new File(recovered, "kept").isDirectory()
             && !new File(recovered.getPath() + Install.PART).exists(), "an interrupted swap is rolled back");
+    }
+
+    /** Both the selected ZIP and an empty destination folder may already fill an entire component. */
+    static void longArchiveTargets(File file, List<Spec.Distribution> dists, File work) throws Exception {
+        File folder = new File(work, String.join("", Collections.nCopies(30, "путь")));
+        Files.createDirectories(folder.toPath());
+        File zipFile = new File(folder, String.join("", Collections.nCopies(251, "a")) + ".zip");
+        Files.copy(file.toPath(), zipFile.toPath());
+        String ascii = String.join("", Collections.nCopies(255, "x"));
+        String unicode = String.join("", Collections.nCopies(127, "я")) + "1";
+        for (String name : Arrays.asList(ascii, unicode)) {
+            File target = new File(folder, name);
+            check(target.mkdir() && Install.target(target, "game").equals(target), "selected a 255-byte folder");
+            Zip zip = new Zip(new FileInputStream(zipFile).getChannel());
+            List<Install.ArchivePart> plan = Install.plan(zip, dists).subList(0, 1);
+            Install.UnpackJob job = new Install.UnpackJob(null, zip, plan, Collections.singletonList(target));
+            job.run();
+            check(job.failure == null && new File(target, "UTGame/CookedPC/Maps/DM-Deck.ut3").length() == 100000,
+                "unpack to an existing 255-byte folder: " + job.failure);
+            check(!Install.recover(target), "successful long import left no temporary directories");
+
+            File partial = Install.staging(target), old = Install.sibling(target, Install.OLD);
+            check(partial.getName().getBytes("UTF-8").length <= 255 && old.getName().getBytes("UTF-8").length <= 255,
+                "temporary names fit the UTF-8 byte limit");
+            check(target.renameTo(old) && Install.recover(target) && !partial.exists() && !old.exists()
+                && new File(target, "UTGame/CookedPC/Maps/DM-Deck.ut3").isFile(), "recover interrupted long import");
+            File second = Install.target(folder, name);
+            check(!second.equals(target) && second.getName().getBytes("UTF-8").length <= 255, "numbered sibling fits too");
+        }
     }
 
     static void zip64(File file) throws IOException {

@@ -7024,13 +7024,19 @@ static void sgsr_targets_free(void)
     sgsr_bb_image = VK_NULL_HANDLE;
 }
 
-static int sgsr_targets(vk_image *bb, uint32_t sw, uint32_t sh)
+static int sgsr_targets(vk_image *bb, uint32_t sw, uint32_t sh, int bilinear)
 {
     if (sgsr_bb_image == bb->image && sgsr_bb_w == bb->width && sgsr_bb_h == bb->height && sgsr_scene.image &&
-        sgsr_scene.width == sw && sgsr_scene.height == sh && sgsr_scene.format == bb->format)
+        sgsr_scene.width == sw && sgsr_scene.height == sh && sgsr_scene.format == bb->format && (bilinear || sgsr_fb))
         return 1;
     sgsr_targets_free();
-    if (!upscale_image(&sgsr_scene, bb->format, sw, sh, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)) return 0;
+    if (!upscale_image(&sgsr_scene, bb->format, sw, sh, VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                       VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)) return 0;
+    if (bilinear) {
+        sgsr_bb_image = bb->image;
+        sgsr_bb_w = bb->width; sgsr_bb_h = bb->height;
+        return 1;
+    }
     sgsr_scene_view = fsr_view(sgsr_scene.image, bb->format);
     sgsr_bb_view = fsr_view(bb->image, bb->format);
     VkFramebufferCreateInfo fi = { VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, NULL, 0, fsr_pass, 1, &sgsr_bb_view, bb->width, bb->height, 1 };
@@ -7044,24 +7050,36 @@ static int sgsr_targets(vk_image *bb, uint32_t sw, uint32_t sh)
     return 1;
 }
 
-static int sgsr_upscale(r10_device *d, r10_resource *bb, uint32_t sw, uint32_t sh)
+static int scene_upscale(r10_device *d, r10_resource *bb, uint32_t sw, uint32_t sh, int bilinear)
 {
-    if (!bb) return sgsr_pipe || sgsr_prepare(VK_FORMAT_R8G8B8A8_UNORM);
+    if (!bb) return bilinear || sgsr_pipe || sgsr_prepare(VK_FORMAT_R8G8B8A8_UNORM);
     vk_image *im = img(bb);
     if (!im || !im->image || im->depth_kind || (im->lazy && !image_ready(im)) || sw > im->width || sh > im->height ||
-        !sgsr_prepare(im->format) || !sgsr_targets(im, sw, sh))
+        (!bilinear && !sgsr_prepare(im->format)) || !sgsr_targets(im, sw, sh, bilinear))
         return 0;
     work_recorded = 1;
     pending_flush_resource(bb);
     end_pass();
     uint32_t con[16] = { 0 };
     r10_sgsr_constants(con, (float)sw, (float)sh, (float)im->width, (float)im->height);
-    int timed = op_timer_begin("sgsr1 copy", sw, sh);
+    int timed = op_timer_begin(bilinear ? "bilinear copy" : "sgsr1 copy", sw, sh);
     transition(cmd, im, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     sgsr_scene.layout = VK_IMAGE_LAYOUT_UNDEFINED;   /* all of it is written */
     transition(cmd, &sgsr_scene, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkImageCopy region = { { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, { 0, 0, 0 }, { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, { 0, 0, 0 }, { sw, sh, 1 } };
     vkCmdCopyImage(cmd, im->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, sgsr_scene.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    if (bilinear) {
+        transition(cmd, &sgsr_scene, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        transition(cmd, im, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        VkImageBlit blit = { { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, { {0, 0, 0}, {(int32_t)sw, (int32_t)sh, 1} },
+                             { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, { {0, 0, 0}, {(int32_t)im->width, (int32_t)im->height, 1} } };
+        vkCmdBlitImage(cmd, sgsr_scene.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, im->image,
+                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+        transition(cmd, im, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        im->gpu_use = submit_serial;
+        op_timer_end(timed);
+        return 1;
+    }
     transition(cmd, &sgsr_scene, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     transition(cmd, im, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     op_timer_end(timed);
@@ -7074,9 +7092,9 @@ static int sgsr_upscale(r10_device *d, r10_resource *bb, uint32_t sw, uint32_t s
 
 static int vk_upscale(r10_device *d, int mode, r10_resource *bb, uint32_t sw, uint32_t sh, float sharpness)
 {
-    if (mode == R10_UPSCALE_SGSR1) {
+    if (mode == R10_UPSCALE_SGSR1 || mode == R10_UPSCALE_BILINEAR) {
         if (bb) fsr_targets_free();   /* the player chose the other upscaler */
-        return sgsr_upscale(d, bb, sw, sh);
+        return scene_upscale(d, bb, sw, sh, mode == R10_UPSCALE_BILINEAR);
     }
     if (mode != R10_UPSCALE_FSR1) return 0;
     if (bb) sgsr_targets_free();

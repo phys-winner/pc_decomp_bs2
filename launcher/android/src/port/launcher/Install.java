@@ -18,7 +18,7 @@ import java.util.zip.CRC32;
 
 /** Where a distribution's parts are and how they get there: case-insensitive checks of the files a
  *  part needs, discovery in a folder the player points at, a plan of what a ZIP archive holds, and
- *  the jobs that unpack, copy or move a part into place. Every job writes into "<target>.part"
+ *  the jobs that unpack, copy or move a part into place. Every job writes into a staging folder
  *  first and swaps it in only when everything arrived whole, so a stopped or failed import leaves
  *  the previous files as they were. */
 final class Install {
@@ -95,12 +95,23 @@ final class Install {
         return out.toByteArray();
     }
 
+    /** The target itself can already fill a 255-byte component. Keep short names as before,
+     *  and give longer ones a stable sibling in the same parent so recovery after a restart
+     *  finds the same files. Suffixes here are ASCII (.part, .old, -2, ...). */
+    static File sibling(File target, String suffix) {
+        String name = target.getName();
+        byte[] bytes = name.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        if (bytes.length + suffix.length() > 255)
+            name = (suffix.startsWith(".") ? ".port-" : "game-") + java.util.UUID.nameUUIDFromBytes(bytes);
+        return new File(target.getParentFile(), name + suffix);
+    }
+
     /** The default folder, or beside it "name-2"... when another edition lives there: the one that
      *  already holds this part, else the first free name. */
     static File place(Spec.Part part, File primary) {
         if (!foreign(part, primary)) return primary;
         for (int n = 2; ; ++n) {
-            File next = new File(primary.getParentFile(), primary.getName() + "-" + n);
+            File next = sibling(primary, "-" + n);
             if (!next.exists() || present(part, next)) return next;
         }
     }
@@ -634,10 +645,9 @@ final class Install {
         for (int i = 0; i < targets.size(); ++i) {
             File target = targets.get(i);
             if (!plans.get(i).part.fixed && taken.contains(target.getAbsolutePath())) {
-                File parent = target.getParentFile();
-                String name = target.getName();
+                File base = target;
                 int n = 2;
-                do target = new File(parent, name + "-" + n++);
+                do target = sibling(base, "-" + n++);
                 while (target.exists() || taken.contains(target.getAbsolutePath()));
             }
             taken.add(target.getAbsolutePath());
@@ -688,8 +698,8 @@ final class Install {
     static File target(File chosen, String name) {
         String[] inside = chosen.list();
         if (inside == null || inside.length == 0) return chosen;
-        File target = new File(chosen, name);
-        for (int n = 2; target.exists(); ++n) target = new File(chosen, name + "-" + n);
+        File base = new File(chosen, name), target = base;
+        for (int n = 2; target.exists(); ++n) target = sibling(base, "-" + n);
         return target;
     }
 
@@ -715,9 +725,9 @@ final class Install {
 
     static void commit(File staged, File target) throws IOException { commit(staged, target, java.util.Collections.emptyList()); }
 
-    /** Swaps a finished "<target>.part" in: the old target moves aside first and goes last. */
+    /** Swaps a finished staging directory in: the old target moves aside first and goes last. */
     static void commit(File staged, File target, List<Glob> keep) throws IOException {
-        File old = new File(target.getPath() + OLD);
+        File old = sibling(target, OLD);
         if (old.exists()) {   /* an earlier swap that did not finish */
             if (target.exists()) { carry(old, target, keep); delete(old); }
             else if (!old.renameTo(target)) throw new Failure(Failure.READ_ONLY, target.getPath());
@@ -737,7 +747,7 @@ final class Install {
 
     static boolean recover(File target, List<Glob> keep) {
         boolean found = false;
-        File staged = new File(target.getPath() + PART), old = new File(target.getPath() + OLD);
+        File staged = sibling(target, PART), old = sibling(target, OLD);
         if (staged.exists()) { delete(staged); found = true; }
         if (old.exists()) {
             if (!target.exists()) old.renameTo(target);
@@ -785,7 +795,7 @@ final class Install {
     }
 
     static File staging(File target) throws IOException {
-        File staged = new File(target.getPath() + PART);
+        File staged = sibling(target, PART);
         if (staged.exists()) delete(staged);
         if (!staged.mkdirs()) throw new Failure(Failure.READ_ONLY, staged.getParent());
         return staged;
@@ -962,7 +972,7 @@ final class Install {
                 File source = sources.get(i), target = targets.get(i);
                 File parent = target.getParentFile();
                 if (!parent.isDirectory() && !parent.mkdirs()) throw new Failure(Failure.READ_ONLY, parent.getPath());
-                File staged = new File(target.getPath() + PART);
+                File staged = sibling(target, PART);
                 if (staged.exists()) delete(staged);
                 if (!source.renameTo(staged)) throw new Failure(Failure.READ_ONLY, source.getPath());
                 try {

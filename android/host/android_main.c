@@ -563,12 +563,17 @@ static int prepare_content_overlay(char *arguments, size_t capacity)
     n = view && *view ? snprintf(root, sizeof root, "%s", view)
         : snprintf(root, sizeof root, "%s/overlays/%s", game_dir, tree);
     if (n < 0 || n >= (int)sizeof root) return EOVERFLOW;
+    /* A Bink movie uses the selected recording directly, outside the prepared
+     * speech banks. Preserve that selection before replacing both engine codes. */
+    const char *movie_voice = voice && *voice && strcmp(voice, "same") ? voice : language;
+    int russian_movies = movie_voice && !strcmp(movie_voice, "rus");
     /* The prepared view maps independent speech banks into the text locale's names.
      * Russian text still occupies int; Language.ini in the view is authoritative. */
     char engine[4];
     snprintf(engine, sizeof engine, "%s", language && (!strcmp(language, "deu") || !strcmp(language, "fra") ||
         !strcmp(language, "esp") || !strcmp(language, "ita")) ? language : "int");
-    if (setenv("PORT_OPTION_GAME_LANGUAGE", engine, 1) ||
+    if (setenv("PORT_MOVIE_VOICE_LANGUAGE", russian_movies ? "rus" : "int", 1) ||
+        setenv("PORT_OPTION_GAME_LANGUAGE", engine, 1) ||
         setenv("PORT_OPTION_VOICE_LANGUAGE", engine, 1)) return errno;
     snprintf(path, sizeof path, "%s/profile-arguments.txt", root);
     FILE *input = fopen(path, "r");

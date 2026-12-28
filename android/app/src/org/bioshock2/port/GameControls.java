@@ -64,6 +64,7 @@ final class GameControls extends View implements SensorEventListener {
     private static final int MORE=-1, MODE=-2, SETTINGS=-3, KEYBOARD=-4, WEAPON=-5, SEATS=-6, MORE_MAIN=-7, QUICKSAVE=-8, TOOLS=-9, EVE_ITEM=-10, FOV_ITEM=-11, SLOT2_ITEM=-12, SLOT3_ITEM=-13, DIARY_ITEM=-14, SWITCH_ITEM=-15;
     private static final int PIE_ACTIONS=0, PIE_ABILITIES=1, PIE_TOOLS=2, ABILITY_COUNT=6;
     private static final int PIE_CONTROL=-100;
+    private static final int FIND_ADAM_ITEM=-16;
     private static final int ACCENT=0xFFFFAE42;
     /** Tap reloads, flick cycles, hold opens BioShock's original weapon/plasmid picker. */
     private static final long SCORES_TAP_MS=300, HINT_MS=5500, RESET_CONFIRM_MS=3000;
@@ -85,7 +86,7 @@ final class GameControls extends View implements SensorEventListener {
     private static final int TOOL_DONE=0, TOOL_RESET=1, TOOL_BUTTONS=2, TOOL_CANCEL=3;
     private static final int CONTEXT_USE=1<<4,CONTEXT_HACK=1<<5,CONTEXT_RESCUE=1<<6,
         CONTEXT_HARVEST=1<<7,CONTEXT_REROLL=1<<8,CONTEXT_VALID=1<<9,CONTEXT_AIMING=1<<10,CONTEXT_CAN_AIM=1<<11,
-        CONTEXT_CINEMATIC=1<<12,CONTEXT_VITALS=1<<13,CONTEXT_MOVEMENT_ONLY=1<<14,CONTEXT_FIRING=1<<15,CONTEXT_DIARY_NEW=1<<16,
+        CONTEXT_CINEMATIC=1<<12,CONTEXT_VITALS=1<<13,CONTEXT_MOVEMENT_ONLY=TouchVisibility.MOVEMENT_ONLY,CONTEXT_FIRING=1<<15,CONTEXT_DIARY_NEW=1<<16,
         CONTEXT_COVERED=1<<17, // the loading or saving screen is up
         CONTEXT_DIARY_PLAYED=1<<18;
     /** An audio diary was just picked up: its play button stays on the screen this long, or until the diary plays; then it fades out. */
@@ -257,6 +258,18 @@ final class GameControls extends View implements SensorEventListener {
     private int[] pieItems=new int[0];
     private float pieX,pieY,pieR,pieStartX,pieStartY;
     private String pieHint;
+    // Let a swipe cross the sector without triggering reload. Once the finger settles,
+    // transfer it to TouchInput so the game gets DaddySenseTriggerButtonHeld until UP.
+    private final Runnable adamHold=new Runnable() {
+        @Override public void run() {
+            if(!pieOpen||pieId<0||pieSelected<0||pieItems[pieSelected]!=FIND_ADAM_ITEM||
+                !playing||editing||cursorContext!=GameActivity.nativeTouchContext())return;
+            int id=pieId;
+            closePie();
+            if(input.down(id,pieX,pieY,TouchInput.RELOAD,TouchInput.BUTTON,SystemClock.uptimeMillis()))
+                haptic(HapticFeedbackConstants.LONG_PRESS);
+        }
+    };
     // One-time hints.
     private int hintsSeen;
     private String hintText;
@@ -328,7 +341,7 @@ final class GameControls extends View implements SensorEventListener {
                     android.util.Log.i("BioShock2","[touch-style] look dx="+dx+" dy="+dy);
                 if((held&3)!=styleFireHeld&&styleFireLogs++<24)
                     android.util.Log.i("BioShock2","[touch-style] fire held="+(held&3));
-                int keyChanges=(held^styleActionHeld)&(TouchInput.LOG|TouchInput.HEAL|TouchInput.HACK|TouchInput.DUCK|TouchInput.CONTAINER1);
+                int keyChanges=(held^styleActionHeld)&(TouchInput.LOG|TouchInput.HEAL|TouchInput.HACK|TouchInput.DUCK|TouchInput.CONTAINER1|TouchInput.RELOAD|TouchInput.TK_SHIELD);
                 if(keyChanges!=0&&styleActionLogs++<32)
                     android.util.Log.i("BioShock2","[touch-keys] mask="+Integer.toUnsignedString(held)+" changed="+Integer.toUnsignedString(keyChanges));
                 styleActionHeld=held;
@@ -537,6 +550,10 @@ final class GameControls extends View implements SensorEventListener {
         try { now=GameActivity.nativeTouchLoadout(); } catch(UnsatisfiedLinkError absent) { return; }
         if(now==null||now.equals(loadout.text))return;
         Loadout before=loadout;loadout=new Loadout(now);
+        if(before.telekinesisEquipped()!=loadout.telekinesisEquipped()) {
+            layoutDirty=true;
+            if(!loadout.telekinesisEquipped())input.releaseShield();
+        }
         for(int category=0;category<2;++category)
             slots.reported(category,loadout.current(category),before.count(category)==loadout.count(category));
         if(before.known!=loadout.known||before.count(0)!=loadout.count(0)||before.count(1)!=loadout.count(1)) {
@@ -635,7 +652,7 @@ final class GameControls extends View implements SensorEventListener {
         menuId=editId=pinchId=toolId=toolPressed=mapPinchId=-1;mapPinchDone=false;
         weaponId=scoresId=swallowed=scrubId=-1;weaponPicker=false;
         for(int i=0;i<utility.length;++i)utility[i]=-1;
-        pieOpen=false;pieId=-1;pieSelected=-1;
+        removeCallbacks(adamHold);pieOpen=false;pieId=-1;pieSelected=-1;
         sensorTime=0; gyroActive=false; stopGyro(); invalidate();
     }
     void hideKeyboard() {
@@ -912,6 +929,7 @@ final class GameControls extends View implements SensorEventListener {
                 android.util.Log.i("BioShock2","[touch-diary] the diary plays: the button fades out");
             }
             vehicleFlags=flags;
+            if(!TouchVisibility.showShield(flags,loadout.telekinesisEquipped()))input.releaseShield();
             if(enteringScene&&playing) {
                 if(editing&&(flags&CONTEXT_CINEMATIC)!=0)finishEditing(false);
                 else if(!editing)releaseInput();
@@ -946,6 +964,7 @@ final class GameControls extends View implements SensorEventListener {
         case TouchLayout.SWITCH:return SWITCH_ITEM;
         case TouchLayout.EVE:return EVE_ITEM;
         case TouchLayout.MELEE:return TouchInput.MELEE;
+        case TouchLayout.TK_SHIELD:return TouchInput.TK_SHIELD;
         case TouchLayout.JUMP:return TouchInput.JUMP;
         case TouchLayout.DUCK:return TouchInput.DUCK;
         case TouchLayout.USE:return TouchInput.USE;
@@ -980,6 +999,7 @@ final class GameControls extends View implements SensorEventListener {
     private boolean handsAllow(int control) {
         int hands=weaponSlots;
         if(!editing) {
+            if(control==TouchLayout.TK_SHIELD)return TouchVisibility.showShield(vehicleFlags,loadout.telekinesisEquipped());
             if(control==TouchLayout.HACK)return (vehicleFlags&CONTEXT_HACK)!=0;
             if(control==TouchLayout.RESCUE)return (vehicleFlags&CONTEXT_RESCUE)!=0;
             if(control==TouchLayout.DIARY)return (vehicleFlags&CONTEXT_RESCUE)==0;
@@ -1043,6 +1063,7 @@ final class GameControls extends View implements SensorEventListener {
         case TouchLayout.SWITCH:return TouchIcons.SWITCH;
         case TouchLayout.EVE:return TouchIcons.EVE;
         case TouchLayout.MELEE:return TouchIcons.MELEE;
+        case TouchLayout.TK_SHIELD:return TouchIcons.TK_SHIELD;
         case TouchLayout.JUMP:return TouchIcons.JUMP;
         case TouchLayout.DUCK:return TouchIcons.DUCK;
         case TouchLayout.USE:case TouchLayout.RESCUE:return TouchIcons.USE;
@@ -1074,6 +1095,7 @@ final class GameControls extends View implements SensorEventListener {
         case TouchLayout.SWITCH:return text("Legacy switch button (saved layouts)","Старая кнопка переключения (сохранённые раскладки)");
         case TouchLayout.EVE:return text("EVE hypo","EVE-гипо");
         case TouchLayout.MELEE:return text("Melee","Удар");
+        case TouchLayout.TK_SHIELD:return text("Telekinesis shield","Щит телекинеза");
         case TouchLayout.JUMP:return text("Jump","Прыжок");
         case TouchLayout.DUCK:return text("Crouch","Присесть");
         case TouchLayout.USE:return text("Use","Использовать");
@@ -1097,6 +1119,7 @@ final class GameControls extends View implements SensorEventListener {
     }
     private String accessibilityLabel(int control) {
         switch(control) {
+        case TouchLayout.TK_SHIELD:return text("Hold for telekinesis shield (Alt)","Удерживайте для щита телекинеза (Alt)");
         case TouchLayout.WEAPON:return text("Tap: reload · swipe left or right: weapon, up or down: plasmid · hold, then up or down: wheel","Касание — перезарядка · смахивание влево или вправо — оружие, вверх или вниз — плазмид · удержание, затем вверх или вниз — колесо");
         case TouchLayout.BOARD:return text("Tap next · hold for the plasmid wheel · swipe to switch plasmids","Касание — следующий · удержание — колесо плазмидов · смахивание меняет плазмиды");
         case TouchLayout.SCORES:return text("Quick save","Быстрое сохранение");
@@ -2099,7 +2122,7 @@ final class GameControls extends View implements SensorEventListener {
         if(inRadial(TouchLayout.RESCUE))items[count++]=TouchInput.RESCUE;
         // The diary is never context-gated and always here, wherever its own button is.
         items[count++]=DIARY_ITEM;
-        if(inRadial(TouchLayout.HARVEST))items[count++]=TouchInput.TAUNT;
+        items[count++]=FIND_ADAM_ITEM;
         items[count++]=SEATS;
         items[count++]=TOOLS;
         // BS2 T is ZoomCycle. Extra key items use utility ids (F8 mask is signed).
@@ -2116,7 +2139,7 @@ final class GameControls extends View implements SensorEventListener {
     }
     private boolean availableInRadial(int control) {
         if(control==TouchLayout.INVENTORY)return (inventoryDisplayMode()&TouchLayout.IN_RADIAL)!=0&&inventoryBarAvailable();
-        return inRadial(control)&&control!=TouchLayout.MORE&&editable(control)&&gameplayAllows(control)&&handsAllow(control);
+        return inRadial(control)&&control!=TouchLayout.MORE&&control!=TouchLayout.TK_SHIELD&&editable(control)&&gameplayAllows(control)&&handsAllow(control);
     }
     private int pieIcon(int item) {
         if(item<=PIE_CONTROL)return icon(PIE_CONTROL-item);
@@ -2129,7 +2152,7 @@ final class GameControls extends View implements SensorEventListener {
         case TouchInput.HACK:return TouchIcons.HACK;
         case TouchInput.RESCUE:return TouchIcons.USE;
         case DIARY_ITEM:return TouchIcons.HORN;
-        case TouchInput.TAUNT:return TouchIcons.HELP;
+        case FIND_ADAM_ITEM:return TouchIcons.FEIGN;
         case EVE_ITEM:return TouchIcons.EVE;
         case TouchInput.LOG:return TouchIcons.ALT;
         case TouchInput.AMMO_UP:case TouchInput.AMMO_DOWN:return TouchIcons.FIRE;
@@ -2162,10 +2185,11 @@ final class GameControls extends View implements SensorEventListener {
         case SLOT2_ITEM:return full?text("Quick slot 2","Быстрый слот 2"):"F7";
         case SLOT3_ITEM:return full?text("Quick slot 3","Быстрый слот 3"):"F8";
         case TouchInput.HEAL:return full?text("First aid kit","Аптечка"):text("Heal","Лечить");
-        case TouchInput.HACK:return full?text("Hack","Взлом"):text("Hack","Взлом");
+        case TouchInput.HACK:return full?text("Hack or harvest Little Sister (B)","Взлом или сбор АДАМ у Сестрички (B)"):
+            (vehicleFlags&(CONTEXT_RESCUE|CONTEXT_HARVEST))!=0?text("Harvest","Сбор"):text("Hack","Взлом");
         case TouchInput.RESCUE:return full?text("Rescue Little Sister","Спасти Сестричку"):text("Rescue","Спасти");
         case DIARY_ITEM:return full?text("Audio diary","Аудиодневник"):text("Diary","Дневник");
-        case TouchInput.TAUNT:return full?text("Hint / harvest Little Sister","Подсказка / собрать ADAM"):"ADAM";
+        case FIND_ADAM_ITEM:return full?text("Hold to find an ADAM corpse (R)","Удерживайте для поиска тела с АДАМ (R)"):text("ADAM","АДАМ");
         case TouchInput.AMMO_UP:return full?text("Previous ammo type","Предыдущие патроны"):text("Ammo-","Патр.-");
         case TouchInput.AMMO_DOWN:return full?text("Next ammo type","Следующие патроны"):text("Ammo+","Патр.+");
         case SEATS:return full?text("Plasmids and ammo types","Плазмиды и типы патронов"):text("Ammo","Патроны");
@@ -2207,7 +2231,13 @@ final class GameControls extends View implements SensorEventListener {
     }
     private void closePie() {
         if(!pieOpen)return;
+        removeCallbacks(adamHold);
         pieOpen=false;pieId=-1;pieSelected=-1;pieSource=-1;invalidate();
+    }
+    private void selectSector(int index) {
+        removeCallbacks(adamHold);
+        pieSelected=index;
+        if(index>=0&&pieItems[index]==FIND_ADAM_ITEM)postDelayed(adamHold,250);
     }
     /** True when the pie consumed this new contact. */
     private boolean pieDown(int id,float x,float y) {
@@ -2217,7 +2247,7 @@ final class GameControls extends View implements SensorEventListener {
             // A kept-open pie is dismissed by the next touch elsewhere, which does nothing else.
             closePie();swallowed=id;return true;
         }
-        pieId=id;pieSticky=true;pieSelected=hit>=0?hit:-1;invalidate();
+        pieId=id;pieSticky=true;selectSector(hit>=0?hit:-1);invalidate();
         return true;
     }
     private void pieMove(float x,float y) {
@@ -2230,7 +2260,7 @@ final class GameControls extends View implements SensorEventListener {
         }
         if(next<0)next=-1;
         if(next!=pieSelected) {
-            pieSelected=next;
+            selectSector(next);
             if(next>=0)haptic(HapticFeedbackConstants.CLOCK_TICK);
         }
     }
@@ -2251,6 +2281,9 @@ final class GameControls extends View implements SensorEventListener {
     }
     private void pieSelect(int item) {
         haptic(HapticFeedbackConstants.VIRTUAL_KEY);
+        // A tap (including accessibility clicks) gives the player a short look at the trail.
+        // A longer press already transferred to the finger and never reaches this path.
+        if(item==FIND_ADAM_ITEM){input.toggleAdamSearch();return;}
         // "[" = AmmoSelectionDown, the other way round than AMMO_DOWN, whose native key is "]" = AmmoSelectionUp (DefUser.ini).
         if(item==TouchInput.AMMO_UP){activity().pulseExtraTouchKey(item,0xDB,cursorContext);return;}
         if(item==EVE_ITEM){pulseAction(TouchInput.EVE);return;}
@@ -2664,7 +2697,7 @@ final class GameControls extends View implements SensorEventListener {
             int mode=editControl==TouchLayout.INVENTORY?inventoryDisplayMode():displayMode(editControl);
             screen.setChecked((mode&TouchLayout.ON_SCREEN)!=0);
             radial.setChecked((mode&TouchLayout.IN_RADIAL)!=0);
-            radial.setEnabled(editControl!=TouchLayout.MORE);
+            radial.setEnabled(editControl!=TouchLayout.MORE&&editControl!=TouchLayout.TK_SHIELD);
             boolean fixed=editControl==TouchLayout.PAUSE;
             int diameter=fixed?(int)TouchLayout.designSize(TouchLayout.PAUSE):
                 customSize[editControl]>0?customSize[editControl]:Math.round(buttonSize(editControl)/dp);
@@ -2761,6 +2794,7 @@ final class GameControls extends View implements SensorEventListener {
             int a=action(id);
             if(a==MORE||a==SEATS)openPie(-1,controlX[id],controlY[id],a==MORE?PIE_ACTIONS:PIE_ABILITIES,id);
             else if(assigned(id)&&AssignableActions.pulse(a))pulseAction(a);
+            else if(id==TouchLayout.TK_SHIELD)input.toggle(TouchInput.TK_SHIELD);
             else if(a==WEAPON)input.pulse(TouchInput.RELOAD);
             else if(a==TouchInput.SCORES)input.toggle(TouchInput.SCORES);
             else if(a<0||a==TouchInput.PAUSE)activate(id);

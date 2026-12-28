@@ -8,6 +8,7 @@
 #include "r10_shaderlib.h"
 #include "r10_prune.h"
 #include <sched.h>
+#include <math.h>
 #include <stdlib.h>
 #include <sys/resource.h>
 #include <strings.h>
@@ -748,6 +749,37 @@ static void soft_sprite(r10_device *d)
     else if (d->soft_vs != d->st.vs.shader || d->soft_ps != d->st.ps.shader) d->soft_sprite = 0;
 }
 r10_draw_seen *r10_draw_watch;
+/* The visor and hands share the foreground camera. The Classic visor is
+ * a static 676-vertex section, unlike the skinned hand and drill. Its depth
+ * prepass, material and lights must all see the same clip-space correction.
+ * Only adjust the two projected axes, never the world or depth coordinates. */
+extern int void_bioshock_fov(int foreground) __attribute__((weak));
+static void draw_visor(r10_device *d, const r10_draw *dr)
+{
+    const r10_state *st = &d->st;
+    r10_resource *cb = st->vs.cb[0];
+    int row = r10_rigid_position_row(st->vs.shader->hash);
+    int fov = void_bioshock_fov ? void_bioshock_fov(1) : 75;
+    if (!row || !cb || cb->mapped || cb->desc.width < 16u * (row + 4u) ||
+        fov == 75 || fov < 40 || fov > 100) {
+        d->be->draw(d, dr);
+        return;
+    }
+    const uint8_t *src = d->be == &r10_gles_backend ? r10_gles_constants(cb) : r10_vk_constants(cb);
+    if (!src) { d->be->draw(d, dr); return; }
+    /* Perspective divides by tan(horizontal FOV / 2). Keep the rim at the
+     * stock player angle (75 degrees) while the weapon keeps its own FOV. */
+    const float half_degree = 0.00872664626f;
+    float scale = tanf(fov * half_degree) / tanf(75 * half_degree);
+    float original[8], adjusted[8];
+    uint32_t offset = 16u * (uint32_t)row;
+    memcpy(original, src + offset, sizeof original);
+    for (unsigned i = 0; i < 8; ++i) adjusted[i] = original[i] * scale;
+    r10_buffer_write(d, cb, offset, sizeof adjusted, adjusted);
+    d->be->draw(d, dr);
+    r10_buffer_write(d, cb, offset, sizeof original, original);
+}
+
 static void draw(r10_device *d, int indexed, uint32_t count, uint32_t instances, uint32_t first, int32_t base, uint32_t first_instance)
 {
     if (__builtin_expect(r10_draw_watch != NULL, 0)) {
@@ -863,7 +895,12 @@ static void draw(r10_device *d, int indexed, uint32_t count, uint32_t instances,
         }
     }
     if (void_bioshock_hdr_off && void_bioshock_hdr_off()) scene_copies(d);
-    d->be->draw(d, &dr);
+    if (count == 3810 && indexed && instances == 1 && d->st.topology == 4 &&
+        d->st.vb[0].stride == 20 && d->st.vb[0].buf && d->st.vb[0].buf->desc.width == 13520 &&
+        d->st.vb[0].buf->desc.usage != D3D10_USAGE_DYNAMIC)
+        draw_visor(d, &dr);
+    else
+        d->be->draw(d, &dr);
     r10_ahead_drawn();
 }
 

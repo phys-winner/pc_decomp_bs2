@@ -185,7 +185,7 @@ def check(root, folder):
         install = (production / "Install.java").read_text(encoding="utf-8")
         actual_helpers = "\n".join(method(install, name) for name in (
             "static String relative(", "static boolean wanted(", "static File child(", "static List<String> missing(",
-            "static void delete(", "static boolean isLink(", "static boolean foreign(",
+            "static File sibling(", "static void delete(", "static boolean isLink(", "static boolean foreign(",
             "private static byte[] head(", "static void carry(", "static List<Glob> keepRules("))
         files = {
             "android/content/Context.java": '''package android.content;public class Context {

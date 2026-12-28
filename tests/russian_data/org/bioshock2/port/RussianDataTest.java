@@ -113,8 +113,13 @@ public class RussianDataTest {
         check("only the bank is stored", counts(mixed, 1, 2));
         for (String voice : new String[] {"rus", "int"}) {
             GameArchive archive = GameArchive.of(game);
-            new File(game, "overlays/fixes").mkdirs();
-            File view = OverlayPreparer.languageView(new android.content.Context(home), game, "rus", voice, false, archive, Collections.emptyMap(), mixed);
+            File fixes = new File(home, "apk-overlays/fixes-test");
+            put(new File(fixes, "profile-arguments.txt"), new byte[]{1, 2, 3});
+            put(new File(game, "overlays/fixes/profile-arguments.txt"), new byte[]{4});
+            OverlayPreparer.Result prepared = new OverlayPreparer.Result(fixes, "fast", 0, 0, 0, Collections.emptyMap());
+            File view = OverlayPreparer.languageView(new android.content.Context(home), game, "rus", voice, false, archive, prepared, mixed);
+            check("view uses the current private APK fixes", Arrays.equals(
+                Files.readAllBytes(new File(view, "profile-arguments.txt").toPath()), new byte[]{1, 2, 3}));
             check("the game sees text and movies, voice=" + voice, has(mixed, archive, view, LBF) && has(mixed, archive, view, MOVIE));
             check("the Russian bank only with the Russian voice", "rus".equals(voice) == (GameArchive.of(new File(home, "language-view")).stored(BANK).size == pack.get(BANK).length));
         }

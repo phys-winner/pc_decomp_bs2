@@ -9,8 +9,8 @@ final class TouchInput {
     static final int PREVIOUS = 32, NEXT = 64, PAUSE = 128, SCORES = 256, MAP = 512;
     static final int BOARD = 1024, HORN = 2048, BEST = 1 << 21;
     static final int WEAPON1 = 1 << 13, HERO = 1 << 23, FEIGN = 1 << 24, COMMAND = 1 << 12;
-    /** BioShock HintButtonAlias (H) and the active weapon/plasmid radial shoulder. */
-    static final int TAUNT = 1 << 26, PICKER = 1 << 27;
+    /** Left Alt (TKShield) is a keyboard hold, independent of right-click plasmid fire (ALT). */
+    static final int TK_SHIELD = 1 << 26, PICKER = 1 << 27;
     /** BioShock's native key map; legacy bit names above keep the JNI mask stable. */
     static final int RELOAD = HERO, HEAL = FEIGN, HACK = 1 << 25, RESCUE = HORN,
         HELP = COMMAND, LOG = 1 << 20, MELEE = 1 << 22, AMMO_UP = BOARD, AMMO_DOWN = 1 << 19;
@@ -46,6 +46,10 @@ final class TouchInput {
     private final boolean[] looks = new boolean[10];
     private int movement = -1;
     private int latched, pendingPulses, generation;
+    // Both actions use R. A normal reload must be able to interrupt a timed ADAM search.
+    private final Runnable endSearch = () -> {
+        if (latched(RELOAD)) toggle(RELOAD);
+    };
     private float anchorX, anchorY, moveX, moveY, stickX, stickY;
     private float radius = 60, gain = 2.2f, altGain = 1, density = 1;
     private float movementRadius = 60, deadZone = .12f, fixedX, fixedY;
@@ -131,6 +135,7 @@ final class TouchInput {
         if (role == MOVEMENT && movement >= 0)
             role = still(action) ? BUTTON : LOOK;
         ids[slot] = id; actions[slot] = action; roles[slot] = role; x[slot] = px; y[slot] = py;
+        if (action == RELOAD) latched &= ~RELOAD; // hand the key over to this contact without a key-up
         times[slot] = time; speed[slot] = untimed[slot] = 0;
         if (role == MOVEMENT) {
             movement = slot;
@@ -219,6 +224,7 @@ final class TouchInput {
     }
 
     void pulse(int action) {
+        if (action == RELOAD) endSearch.run();
         int base = held();
         if ((base & action) != 0) return;
         sink.submit(moveX, moveY, 0, 0, base | action);
@@ -226,6 +232,7 @@ final class TouchInput {
     }
 
     void pulseDelayed(int action, long delayMs) {
+        if (action == RELOAD) endSearch.run();
         int base = held();
         if ((base & action) != 0) return;
         pendingPulses |= action;
@@ -240,6 +247,12 @@ final class TouchInput {
         }, delayMs);
     }
 
+    void toggleAdamSearch() {
+        releaseHandler.removeCallbacks(endSearch);
+        toggle(RELOAD);
+        if (latched(RELOAD)) releaseHandler.postDelayed(endSearch, 2000);
+    }
+
     void toggle(int action) { latched ^= action; send(0, 0); }
     boolean latched(int action) { return (latched & action) != 0; }
 
@@ -249,6 +262,13 @@ final class TouchInput {
         return mask;
     }
     boolean owns(int id) { return find(id) >= 0; }
+    /** The shield button disappears on a plasmid switch. Keep all other contacts and their roles. */
+    void releaseShield() {
+        if ((held() & TK_SHIELD) == 0) return;
+        for (int i = 0; i < actions.length; ++i) actions[i] &= ~TK_SHIELD;
+        latched &= ~TK_SHIELD;
+        send(0, 0);
+    }
     int action(int id) { int slot = find(id); return slot < 0 ? 0 : actions[slot]; }
     float anchorX() { return anchorX; }
     float anchorY() { return anchorY; }
@@ -273,5 +293,5 @@ final class TouchInput {
         for (int i = 0; i < ids.length; ++i) { ids[i] = -1; actions[i] = roles[i] = 0; looks[i] = false; }
         movement = -1; moveX = moveY = stickX = stickY = 0; latched = pendingPulses = 0;
     }
-    void cancel() { clear(); ++generation; sink.reset(); }
+    void cancel() { releaseHandler.removeCallbacks(endSearch); clear(); ++generation; sink.reset(); }
 }

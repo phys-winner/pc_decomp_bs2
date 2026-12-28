@@ -1,14 +1,9 @@
 /* The port's render scale on BioShock's Direct3D 10 renderer, and the few Direct3D 9 / D3DX9 imports that
  * game code outside the Direct3D 9 renderer still reaches.
  *
- * Render scale (port setting "renderScale", 50-100 %): FD3DSceneRenderInterface10's scene begin
- * (sub_109B6FA0) shrinks the scene viewport inside the unchanged full-size HDR targets; the final
- * tonemap quad of its scene end (sub_109A66D0 at 0x109B7B69, a seam of tools/build_android.py) gets the
- * full output size, so it upscales the smaller scene into the back buffer before the HUD; the end
- * (sub_109B75A0) restores the viewport and re-applies it (sub_109A47D0) for the Flash HUD.  This is
- * the Direct3D 9 hook of bioshock_render.c with the offsets of the D3D10 classes
- * (research/d3d10-census.md: the scene object's +48 viewport and +52 render device, the render
- * device's back buffer size at +548/+552). */
+ * BioShock 2 keeps the smaller viewport through EndScene. Upscale the
+ * completed scene before restoring the HUD viewport, with or without HDR.
+ * The older BioShock 1 hooks below instead stretch the tone-map quad. */
 #include "host.h"
 #include <float.h>
 #include <math.h>
@@ -281,21 +276,19 @@ void void_bioshock_render_register(void)
 #else
 extern void sub_10CDD0D0(void);
 extern void sub_10CDE710(void);
-extern void sub_10CD2A70(void);
-extern void sub_10CE84D0(void);
 
 static int scene_percent = 100;
 static int upscaler_mode;
 static struct {
     uint32_t owner, renderer, viewport, dimensions[6], scaled[2];
-    int output_resolved;
+    int mode;
 } scene;
 /* The native renderer's AMD FSR1 and Snapdragon GSR1 (android/render10). */
 extern int r10_upscale_available(int mode) __attribute__((weak));
 extern int r10_upscale_scene(int mode, uint32_t sw, uint32_t sh) __attribute__((weak));
 /* The scene area while the scaled scene draws (passes on full-size targets keep to it). */
 extern void r10_scene_area(uint32_t w, uint32_t h, uint32_t full_w, uint32_t full_h) __attribute__((weak));
-static int scene_resolving;
+static int scale_failed;
 
 void void_bioshock_render_scale(int percent)
 {
@@ -312,7 +305,6 @@ void void_bioshock_upscaler(int mode)
         void_log("[render] upscaler %s", upscaler_name(mode));
 }
 int void_bioshock_upscaler_mode(void) { return __atomic_load_n(&upscaler_mode, __ATOMIC_ACQUIRE); }
-int void_bioshock_scene_resolving(void) { return scene_resolving; }
 int void_bioshock_scene_percent(void) { return scene.owner ? __atomic_load_n(&scene_percent, __ATOMIC_ACQUIRE) : 100; }
 /* The upscaler for a whole picture smaller than the window (setting "Game resolution", r10_present.c). A render scale below
  * 100 % already uses it for the scene: never twice in one picture. */
@@ -339,7 +331,6 @@ static void scene_reset(void)
         void_regs_load(&saved);
     }
     scene.owner = 0;
-    scene_resolving = 0;
     if (r10_scene_area) r10_scene_area(0, 0, 0, 0);
 }
 
@@ -370,9 +361,10 @@ static void scene_begin(void)
                          sizes[0], upscaler_name((int)sizes[1]), w, h, width, height);
                 memcpy(reported, sizes, sizeof sizes);
             }
-            if (percent < 100 && (w != width || h != height)) {
+            if (percent < 100 && !scale_failed && (w != width || h != height) &&
+                r10_upscale_scene && r10_upscale_available && r10_upscale_available(0)) {
                 scene.owner = owner; scene.renderer = renderer; scene.viewport = viewport;
-                scene.output_resolved = 0;
+                scene.mode = (int)sizes[1];
                 memcpy(scene.dimensions, GPTR(viewport + 12), sizeof scene.dimensions);
                 MEM32(viewport + 24) = w; MEM32(viewport + 28) = h;
                 scene.scaled[0] = w; scene.scaled[1] = h;
@@ -387,145 +379,34 @@ static void scene_begin(void)
     sub_10CDD0D0();
 }
 
-/* The seam at 0x10CDEE54: the scene end's final tonemap quad, before the HUD.  Bilinear: the quad gets the
- * full output size and stretches the scene.  FSR1, SGSR1: the quad keeps the scene's size (the top-left of the
- * back buffer) and the native renderer upscales that region into the whole back buffer. */
-void void_bioshock_resolve_quad10(void)
+/* Keep colour, depth and refraction in the same scene rectangle through ALL
+ * post effects. HDR-off renders directly to the back buffer and skips the
+ * tone-map quad entirely. Both paths finish here, before the Flash HUD. */
+static void scene_end(void)
 {
-    if (!scene.owner) { sub_10CD2A70(); return; }
-    int ours = scene_resolving && g_ecx == scene.viewport;
-    int bilinear = ours && void_vm_writable(g_esp, 76);
-    int mode = __atomic_load_n(&upscaler_mode, __ATOMIC_ACQUIRE);
-    static int failed_mode;  /* an upscaler that failed once (e.g. target allocation) -> bilinear from then on */
-    int fsr = ours && mode && failed_mode != mode && r10_upscale_available && r10_upscale_scene && r10_upscale_available(mode);
-    if (bilinear && !fsr) {
-        MEM32(g_esp + 8) = MEM32(g_esp + 36) = scene.dimensions[3];
-        MEM32(g_esp + 12) = MEM32(g_esp + 40) = scene.dimensions[4];
-
-    }
-    if (ours && r10_scene_area) r10_scene_area(0, 0, 0, 0);   /* the quad writes the whole back buffer */
-    int previous = scene_resolving;
-    scene_resolving = 2;
-    sub_10CD2A70();
-    scene_resolving = previous;
-    if (bilinear && !fsr) scene.output_resolved = 1;
-    if (fsr) {
-        static int reported = -1;
-        int done = r10_upscale_scene(mode, scene.scaled[0], scene.scaled[1]);
-        scene.output_resolved = done;
-        if (!done) failed_mode = mode;
-        if (reported != mode * 2 + done) {
-            void_log("[render] %s %ux%u -> %ux%u %s", upscaler_name(mode), scene.scaled[0], scene.scaled[1], scene.dimensions[3],
-                     scene.dimensions[4], done ? "upscaled" : "FAILED");
-            reported = mode * 2 + done;
-        }
-    }
-}
-
-static int full_effects(void)
-{
-    const char *flag = getenv("BIOSHOCK_R10_FULL_EFFECTS");
-    return !flag || strcmp(flag, "0");
-}
-
-/* After the tonemap has filled the back buffer, a viewport, scissor or copy box that is still the
- * scaled scene rectangle on a full-size target belongs to a pass the scene-size ri would clip to
- * the top-left quarter. sub_10CD2A70 reloads the device viewport from the live ri immediately
- * before every blit, so the guest ri has to stay at the output size as well (scene_end writes the
- * saved full dimensions back before the HUD). Bloom targets whose own size is the scene size are
- * left alone: target_w/h must be the output. */
-int void_bioshock_expand_output_rect(const char *kind, uint32_t x, uint32_t y, uint32_t *w, uint32_t *h,
-                                    uint32_t target_w, uint32_t target_h)
-{
-    if (!kind || !w || !h || !scene.owner || !scene.output_resolved) return 0;
-    if (target_w != scene.dimensions[3] || target_h != scene.dimensions[4]) return 0;
-    int scaled = !x && !y && *w == scene.scaled[0] && *h == scene.scaled[1] &&
-                 (scene.scaled[0] != scene.dimensions[3] || scene.scaled[1] != scene.dimensions[4]);
-    int expand = scaled && scene_resolving != 2 && full_effects();
-    static struct { char kind[12]; uint32_t x, y, w, h, tw, th, expand; } seen[16];
-    static unsigned nseen;
-    static uint32_t seen_for_w, seen_for_h;
-    if (seen_for_w != scene.dimensions[3] || seen_for_h != scene.dimensions[4]) {
-        nseen = 0;
-        seen_for_w = scene.dimensions[3];
-        seen_for_h = scene.dimensions[4];
-    }
-    unsigned i;
-    for (i = 0; i < nseen; ++i)
-        if (!strncmp(seen[i].kind, kind, sizeof seen[i].kind) && seen[i].x == x && seen[i].y == y &&
-            seen[i].w == *w && seen[i].h == *h && seen[i].tw == target_w && seen[i].th == target_h &&
-            seen[i].expand == (uint32_t)expand)
-            break;
-    if (i == nseen && nseen < sizeof seen / sizeof seen[0]) {
-        strncpy(seen[nseen].kind, kind, sizeof seen[nseen].kind - 1);
-        seen[nseen].x = x; seen[nseen].y = y; seen[nseen].w = *w; seen[nseen].h = *h;
-        seen[nseen].tw = target_w; seen[nseen].th = target_h; seen[nseen].expand = (uint32_t)expand;
-        void_log("[render] post-resolve %s %u,%u %ux%u on %ux%u%s", kind, x, y, *w, *h, target_w, target_h,
-                 expand ? " -> output" : "");
-        ++nseen;
-    }
-    if (!expand) return 0;
-    *w = scene.dimensions[3];
-    *h = scene.dimensions[4];
-    return 1;
-}
-
-/* EndScene's post-tonemap effects copy from, then draw into, the resolved back buffer.
- * Give their context the output extent and leave the guest viewport there: the blit resets the
- * device viewport from this ri, so restoring the scene size draws each pass into the top-left quarter. */
-void void_bioshock_post_effect_context10(void)
-{
-    uint32_t viewport = scene.viewport;
-    uint32_t context = g_ecx;
-    int expand = scene.owner && scene_resolving == 1 && scene.output_resolved && full_effects() &&
-        void_vm_readable(g_esp, 12) && MEM32(g_esp + 4) == viewport &&
-        MEM32(viewport + 24) == scene.scaled[0] && MEM32(viewport + 28) == scene.scaled[1];
-    if (expand) {
-        MEM32(viewport + 24) = scene.dimensions[3];
-        MEM32(viewport + 28) = scene.dimensions[4];
-    }
-    sub_10CE84D0();
-    /* Observe unscaled contexts too: the inherited log only runs after a scaled resolve. */
-    if (render_member(context, 0x28)) {
-        uint32_t renderer = MEM32(context + 4);
-        static uint32_t seen[16][12];
-        static unsigned nseen;
-        if (nseen < 16 && render_member(renderer, 0x1B0)) {
-            uint32_t key[12] = {(uint32_t)__atomic_load_n(&scene_percent, __ATOMIC_ACQUIRE), (uint32_t)expand,
-                MEM32(context + 8), MEM32(context + 12), MEM32(context + 16), MEM32(context + 20),
-                MEM32(context + 24), MEM32(context + 28), MEM32(context + 32), MEM32(context + 36),
-                MEM32(renderer + 0x1A0), MEM32(renderer + 0x1A4)};
-            unsigned i;
-            for (i = 0; i < nseen; ++i) if (!memcmp(seen[i], key, sizeof key)) break;
-            if (i == nseen) {
-                memcpy(seen[nseen++], key, sizeof key);
-                void_log("[gen14] fx-context scale=%u expand=%u rect=%u,%u %ux%u backbuffer=%ux%u allocation=%ux%u uv=%.4fx%.4f",
-                         key[0], key[1], key[2], key[3], key[4], key[5], key[6], key[7], key[10], key[11],
-                         (double)MEMF(context + 32), (double)MEMF(context + 36));
+    if (!scene.owner || scene.owner != g_ecx) { sub_10CDE710(); return; }
+    uint32_t owner = scene.owner, viewport = scene.viewport;
+    sub_10CDE710();
+    if (scene.owner != owner || scene.viewport != viewport) return;
+    if (r10_scene_area) r10_scene_area(0, 0, 0, 0);
+    uint32_t w = scene.scaled[0], h = scene.scaled[1];
+    if (render_member(scene.renderer, 0x1B0) &&
+        MEM32(scene.renderer + 0x1A8) == scene.dimensions[3] &&
+        MEM32(scene.renderer + 0x1AC) == scene.dimensions[4]) {
+        int mode = scene.mode;
+        if (mode && (!r10_upscale_available(mode) || !r10_upscale_scene(mode, w, h))) mode = 0;
+        if (!mode && !r10_upscale_scene(0, w, h)) {
+            scale_failed = 1;
+            void_log("[render] scene upscale unavailable, using native resolution");
+        } else {
+            static uint32_t last[5];
+            uint32_t key[] = {w, h, scene.dimensions[3], scene.dimensions[4], (uint32_t)mode};
+            if (memcmp(last, key, sizeof key)) {
+                memcpy(last, key, sizeof key);
+                void_log("[render] after effects %s %ux%u -> %ux%u", upscaler_name(mode), w, h, key[2], key[3]);
             }
         }
     }
-    if (expand && render_member(context, 0x28)) {
-        static uint32_t reported[4];
-        uint32_t sizes[] = {scene.dimensions[3], scene.dimensions[4], scene.scaled[0], scene.scaled[1]};
-        if (memcmp(sizes, reported, sizeof sizes)) {
-            void_log("[render] post-tonemap effects %ux%u (scene %ux%u, uv %.3fx%.3f, target %ux%u)",
-                     MEM32(context + 0x10), MEM32(context + 0x14), scene.scaled[0], scene.scaled[1],
-                     MEMF(context + 0x20), MEMF(context + 0x24), MEM32(context + 0x18), MEM32(context + 0x1C));
-            memcpy(reported, sizes, sizeof sizes);
-        }
-    }
-}
-
-static void scene_end(void)
-{
-    if (!scene.owner) { sub_10CDE710(); return; }
-    uint32_t owner = g_ecx;
-    scene_resolving = 1;
-    sub_10CDE710();
-    scene_resolving = 0;
-    if (r10_scene_area) r10_scene_area(0, 0, 0, 0);
-    if (scene.owner != owner) return;
     scene_reset();
 }
 

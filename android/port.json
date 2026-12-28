@@ -392,8 +392,8 @@
         }
       ],
       "hint": {
-        "en": "Dialogue banks only. Movie tracks follow game text. Russian DLC speech and most movie audio remain original. Prepared banks are reused.",
-        "ru": "Банки диалогов. Дорожки роликов зависят от языка текста. Русская речь DLC и звук большинства роликов остаются оригинальными. Готовые банки используются повторно."
+        "en": "Choose Russian for Russian dialogue and movie voices. For older game data, select the optional ZIP under Russian movie voices in the launcher. The v2 game ZIP already includes these tracks.",
+        "ru": "Для русской речи в диалогах и роликах выберите «Русский». Если у вас старые данные игры, подключите ZIP в разделе «Русская озвучка роликов». В полном архиве v2 дорожки уже есть."
       }
     },
     {

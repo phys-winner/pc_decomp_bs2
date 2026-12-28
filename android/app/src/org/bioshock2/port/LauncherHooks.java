@@ -11,9 +11,20 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.List;
 import org.bioshock2.port.launcher.Launch;
+import org.bioshock2.port.launcher.MovieVoicePack;
 import org.bioshock2.port.launcher.PortHooks;
 
 public final class LauncherHooks implements PortHooks {
+    private final MovieVoicePack movieVoices = new MovieVoicePack();
+
+    @Override public void addLauncherActions(android.app.Activity activity, android.widget.LinearLayout parent) {
+        movieVoices.add(activity, parent);
+    }
+
+    @Override public boolean optionResult(android.app.Activity activity, int request, int result, android.content.Intent data) {
+        return movieVoices.result(activity, request, result, data);
+    }
+
     static String textLanguage(Context context) {
         String value = Launch.option(context, "game_language");
         return value != null && value.matches("int|deu|fra|esp|ita|rus") ? value : "rus";
@@ -50,6 +61,7 @@ public final class LauncherHooks implements PortHooks {
         if (game == null) game = savedFolder(context);
         if ("rus".equals(code)) { // Part of the game data (OverlayPreparer.russianData); without it the game starts in English.
             if (hasFile(game, "overlays/combined/manifest.json")) return null;
+            if ("voice_language".equals(key) && MovieVoicePack.selected(context)) return null;
             return "ru".equals(Launch.language(context)) ? "Нет русских файлов (overlays/combined) в данных игры"
                 : "No Russian files (overlays/combined) in the game data";
         }

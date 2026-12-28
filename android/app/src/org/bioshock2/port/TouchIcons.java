@@ -18,7 +18,7 @@ final class TouchIcons {
         BEST = 18, FEIGN = 19, TAUNT = 20, TITAN = 21, HORN = 22, SETTINGS = 23, KEYBOARD = 24, CLOSE = 25,
         BACK = 26, PLAY = 27, MENU = 28, DONE = 29, RESET = 30, DEPLOY = 31, UNDEPLOY = 32,
         SWITCH = 33, SAVE = 34, LOAD = 35, HEAL = 36, HELP = 37, WALK = 38, HACK = 39, PREVIOUS = 40, NEXT = 41,
-        PLASMID = 42, PLASMID_SELECT = 43, EVE = 44, MELEE = 45;
+        PLASMID = 42, PLASMID_SELECT = 43, EVE = 44, MELEE = 45, TK_SHIELD = 46;
     /** The controls' fill colour. */
     static final int BUTTON_RGB = 0x12161C;
     // UI thread only; created on the first draw.
@@ -38,7 +38,7 @@ final class TouchIcons {
      * The given paint is not changed.
      */
     static boolean draw(Canvas canvas, Paint paint, int icon, float cx, float cy, float size, int color) {
-        if (icon < FIRE || icon > MELEE || !(size > 0)) return false;
+        if (icon < FIRE || icon > TK_SHIELD || !(size > 0)) return false;
         int pixels = Math.max(8, Math.min(1024, Math.round(size))), pad = 2 + pixels / 12; // strokes reach past the box
         Bitmap mask = MASKS.get(icon << 16 | pixels);
         if (mask == null) {
@@ -68,6 +68,11 @@ final class TouchIcons {
         case DUCK: crouch(canvas, paint); break;
         case PLASMID: bolt(canvas, paint, 1); break;
         case PLASMID_SELECT: boltSelect(canvas, paint); break;
+        case TK_SHIELD:
+            path.reset(); path.moveTo(12, 2); path.lineTo(21, 5); path.lineTo(21, 10);
+            path.cubicTo(21, 16, 16, 20, 12, 22); path.cubicTo(8, 20, 3, 16, 3, 10);
+            path.lineTo(3, 5); path.close(); canvas.drawPath(path, paint);
+            line(canvas, paint, 12, 7, 12, 16); break;
         case USE: hand(canvas, paint); break;
         case EXIT: exit(canvas, paint); break;
         case UP: chevron(canvas, paint, 12, 6, true); chevron(canvas, paint, 12, 13, true); break;

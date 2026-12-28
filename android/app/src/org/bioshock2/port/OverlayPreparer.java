@@ -18,8 +18,8 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Copies the APK content overlay into <game>/overlays/<tree> before native start.
- *  Stamp <tree>/.port-overlay-stamp is the manifest sha256, written only after success.
+/** Publishes each version of the APK overlay under the app's files dir before native start.
+ *  A version becomes usable only after its .port-overlay-stamp has been written.
  *  A game played from a stored ZIP (GameArchive): the big files that the archive has as well stay there. */
 final class OverlayPreparer {
     private static final long FREE_MARGIN = 50L * 1024L * 1024L;
@@ -34,6 +34,7 @@ final class OverlayPreparer {
     interface Progress { void percent(int value); }
 
     static final class Result {
+        final File directory;
         final String action;
         final int files;
         final long bytes;
@@ -41,7 +42,8 @@ final class OverlayPreparer {
         /** Overlay files that stay in the archive, by their path in the overlay; empty for a game folder. */
         final Map<String, GameArchive.Item> archived;
 
-        Result(String action, int files, long bytes, long milliseconds, Map<String, GameArchive.Item> archived) {
+        Result(File directory, String action, int files, long bytes, long milliseconds, Map<String, GameArchive.Item> archived) {
+            this.directory = directory;
             this.archived = archived;
             this.action = action;
             this.files = files;
@@ -140,13 +142,13 @@ final class OverlayPreparer {
      * What lies in an archive (null for a game folder) cannot be linked: it gets an alias in a copy of the archive's
      * index, and the native file layer reads that copy (PORT_MOUNT_GAME). */
     static File languageView(android.content.Context context, File game, String text, String voice,
-            boolean nativeMenu, GameArchive archive, Map<String, GameArchive.Item> archived, RussianData russian) throws IOException {
+            boolean nativeMenu, GameArchive archive, Result prepared, RussianData russian) throws IOException {
         File view = new File(context.getFilesDir(), "language-view");
         deleteTree(view);
         if (!view.mkdirs()) throw new IOException("Cannot create language view");
-        File base = new File(game, "overlays/fixes");
+        File base = prepared.directory;
         linkOverlay(base, base, view, "rus".equals(text), "rus".equals(voice));
-        for (Map.Entry<String, GameArchive.Item> file : archived.entrySet())
+        for (Map.Entry<String, GameArchive.Item> file : prepared.archived.entrySet())
             if (shown(file.getKey(), "rus".equals(text), "rus".equals(voice))) archive.alias(file.getKey(), file.getValue());
         if (russian != null) {
             // The pack also holds an older copy of the port's own fixes: what the APK brought stays.
@@ -267,7 +269,7 @@ final class OverlayPreparer {
     }
 
     /** archive: the ZIP the game is played from, null for a game folder or to leave its overlay files alone. */
-    static Result prepare(android.content.Context context, File game, String tree, GameArchive archive, Progress progress)
+    static synchronized Result prepare(android.content.Context context, String tree, GameArchive archive, Progress progress)
             throws IOException {
         AssetManager assets = context.getAssets();
         if (!"fixes".equals(tree))
@@ -288,30 +290,23 @@ final class OverlayPreparer {
         long total = 0L;
         for (int i = 0; i < count; i++) total += sizeOf(entry(list, i));
 
-        File overlays = new File(game, "overlays");
-        File target = new File(overlays, tree);
+        // Never install into a selected folder or a ZIP mount: the former may be read-only,
+        // the latter may be replaced on reimport. A stamp publishes this version without
+        // renaming a populated directory. Activity restarts share the same preparation lock.
+        File overlays = new File(context.getFilesDir(), "apk-overlays");
+        File target = new File(overlays, tree + "-" + expected);
         File stamp = new File(target, ".port-overlay-stamp");
-        String current = readStamp(stamp);
-        if (expected.equals(current))
-            return finish("fast", tree, count, total, started, archived);
+        if (expected.equals(readStamp(stamp)) && sizesMatch(target, list))
+            return finish(target, "fast", tree, count, total, started, archived);
 
-        if (current == null && sizesMatch(target, list) && sumsMatch(context, tree, target, list)) {
-            writeStamp(stamp, expected);
-            return finish("adopt", tree, count, total, started, archived);
-        }
-
+        deleteTree(target); // Interrupted or damaged copy of this version only.
         long need = total + FREE_MARGIN;
-        long free = available(game);
+        long free = available(overlays);
         if (free < need) {
-            throw new IOException("Недостаточно места для локализации: нужно "
+            throw new IOException("Недостаточно места во внутренней памяти для исправлений: нужно "
                 + megabytes(need) + " МБ, свободно " + megabytes(free) + " МБ.");
         }
-        if (!overlays.isDirectory() && !overlays.mkdirs())
-            throw new IOException("Не удалось создать " + overlays.getAbsolutePath());
-        File partial = new File(overlays, "." + tree + ".partial");
-        deleteTree(partial);
-        if (!partial.isDirectory() && !partial.mkdirs())
-            throw new IOException("Не удалось создать " + partial.getAbsolutePath());
+        if (!target.mkdirs()) throw new IOException("Не удалось создать " + target.getAbsolutePath());
         boolean committed = false;
         try {
             report(progress, 0);
@@ -322,7 +317,7 @@ final class OverlayPreparer {
                 JSONObject item = entry(list, i);
                 String relative = pathOf(item);
                 long size = sizeOf(item);
-                File dest = destination(partial, relative);
+                File dest = destination(target, relative);
                 File parent = dest.getParentFile();
                 if (parent != null && !parent.isDirectory() && !parent.mkdirs())
                     throw new IOException("Не удалось создать " + parent.getAbsolutePath());
@@ -333,7 +328,7 @@ final class OverlayPreparer {
                         output.write(buffer, 0, n);
                         written += n;
                         done += n;
-                        int percent = total == 0 ? 100 : (int) Math.min(100L, done * 100L / total);
+                        int percent = total == 0 ? 0 : (int) Math.min(99L, done * 100L / total);
                         if (percent != lastPercent) {
                             lastPercent = percent;
                             report(progress, percent);
@@ -343,22 +338,16 @@ final class OverlayPreparer {
                 if (written != size || dest.length() != size)
                     throw new IOException("Размер не совпал: " + relative + " (" + written + " вместо " + size + ").");
             }
-            report(progress, 100);
-            File previous = new File(overlays, "." + tree + ".old");
-            if (previous.exists()) deleteTree(previous);
-            if (target.exists() && !target.renameTo(previous))
-                throw new IOException("Не удалось отложить прежний оверлей " + tree + ".");
-            if (!partial.renameTo(target)) {
-                if (!target.exists() && previous.exists()) previous.renameTo(target);
-                throw new IOException("Не удалось установить оверлей " + tree + ".");
-            }
-            if (previous.exists()) deleteTree(previous);
-            writeStamp(new File(target, ".port-overlay-stamp"), expected);
+            writeStamp(stamp, expected);
             committed = true;
+            report(progress, 100);
         } finally {
-            if (!committed && partial.exists()) deleteQuietly(partial);
+            if (!committed) deleteQuietly(target);
         }
-        return finish("extract", tree, count, total, started, archived);
+        File[] versions = overlays.listFiles();
+        if (versions != null) for (File old : versions)
+            if (!old.equals(target) && old.getName().startsWith(tree + "-")) deleteQuietly(old);
+        return finish(target, "extract", tree, count, total, started, archived);
     }
 
     /** Moves the overlay files that the archive holds with the same bytes (size and CRC-32 as in this APK) into archived and
@@ -385,29 +374,12 @@ final class OverlayPreparer {
         return entry.getCrc();
     }
 
-    /** Once, before a tree without a stamp is taken over: a game data ZIP unpacked by the launcher can hold the pack of
-     *  another build with files of the same size. */
-    private static boolean sumsMatch(android.content.Context context, String tree, File target, JSONArray list) throws IOException {
-        byte[] buffer = new byte[1024 * 1024];
-        try (java.util.zip.ZipFile apk = new java.util.zip.ZipFile(context.getPackageCodePath())) {
-            for (int i = 0; i < list.length(); i++) {
-                String path = pathOf(entry(list, i));
-                java.util.zip.CRC32 sum = new java.util.zip.CRC32();
-                try (InputStream input = new FileInputStream(destination(target, path))) {
-                    for (int n; (n = input.read(buffer)) >= 0; ) sum.update(buffer, 0, n);
-                }
-                if (sum.getValue() != packagedSum(apk, tree, path)) return false;
-            }
-        }
-        return true;
-    }
-
-    private static Result finish(String action, String tree, int files, long bytes, long started,
+    private static Result finish(File directory, String action, String tree, int files, long bytes, long started,
             Map<String, GameArchive.Item> archived) {
         long ms = (System.nanoTime() - started) / 1_000_000L;
         android.util.Log.i("BioShock2", "[port-overlay] tree=" + tree + " action=" + action
             + " files=" + files + " bytes=" + bytes + " ms=" + ms + " in archive=" + archived.size());
-        return new Result(action, files, bytes, ms, archived);
+        return new Result(directory, action, files, bytes, ms, archived);
     }
 
     private static void report(Progress progress, int percent) {

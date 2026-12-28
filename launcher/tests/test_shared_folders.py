@@ -22,7 +22,7 @@ def check(root, folder):
             "static String key(", "static List<File> legacyFolders(", "static boolean ambiguous(",
             "static File folder(", "static void choose(", "static File child(", "static List<String> missing(", "static String mount(",
             "static String relative(", "static boolean present(", "static boolean isLink(",
-            "static boolean foreign(", "private static byte[] head(", "static File place(", "static void createUserFolders(", "static void ensureUserFolders("))
+            "static boolean foreign(", "private static byte[] head(", "static File sibling(", "static File place(", "static void createUserFolders(", "static void ensureUserFolders("))
         activity = (root / "android/src/port/launcher/LauncherActivity.java").read_text(encoding="utf-8")
         initialize = method(activity, "private void initialize(")
         worker = initialize[initialize.index("background(() -> {"):initialize.index("}, interrupted -> {")]

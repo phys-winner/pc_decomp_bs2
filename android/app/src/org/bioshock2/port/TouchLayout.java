@@ -8,11 +8,11 @@ final class TouchLayout {
     /** Stable control ids; saved custom positions use NAMES, never these numbers. */
     static final int FIRE = 0, ALT = 1, JUMP = 2, DUCK = 3, USE = 4, WEAPON = 5, BOARD = 6, MORE = 7,
         PAUSE = 8, SCORES = 9, SETTINGS = 10, KEYBOARD = 11, MODE = 12, FIRE2 = 13, AIM = 14, RESCUE = 15, HARVEST = 16, REROLL = 17, HACK = 18, INVENTORY = 19, PREVIOUS = 20, NEXT = 21, BUTTON1 = 22, BUTTON2 = 23, BUTTON3 = 24, DIARY = 25,
-        SWITCH = 26, ALT2 = 27, EVE = 28, MELEE = 29, COUNT = 30;
+        SWITCH = 26, ALT2 = 27, EVE = 28, MELEE = 29, TK_SHIELD = 30, COUNT = 31;
     static final String INVENTORY_OPACITY = "touchOpacityinventory";
     static final String[] NAMES = {"fire", "alt", "jump", "duck", "use", "weapon", "board", "more",
         "pause", "scores", "settings", "keyboard", "mode", "fire2", "aim", "rescue", "harvest", "reroll", "hack", "inventory", "previous", "next", "button1", "button2", "button3", "diary",
-        "switch", "alt2", "eve", "melee"};
+        "switch", "alt2", "eve", "melee", "tkshield"};
     static final int ON_SCREEN = 1, IN_RADIAL = 2;
     static boolean validDisplay(int mode) { return mode >= 0 && mode <= (ON_SCREEN | IN_RADIAL); }
     static boolean defaultRadial(int control) {
@@ -22,15 +22,15 @@ final class TouchLayout {
     static final int BOTTOM_RIGHT = 0, BOTTOM_LEFT = 1, TOP_LEFT = 2, TOP_RIGHT = 3;
     static final int[] CORNER = {BOTTOM_RIGHT, BOTTOM_RIGHT, BOTTOM_RIGHT, BOTTOM_RIGHT, BOTTOM_RIGHT, BOTTOM_RIGHT,
         BOTTOM_LEFT, BOTTOM_LEFT, TOP_LEFT, TOP_LEFT, TOP_RIGHT, TOP_RIGHT, TOP_LEFT, BOTTOM_LEFT, BOTTOM_RIGHT, BOTTOM_RIGHT, BOTTOM_RIGHT, BOTTOM_RIGHT, BOTTOM_RIGHT, BOTTOM_RIGHT, BOTTOM_RIGHT, BOTTOM_RIGHT, BOTTOM_RIGHT, BOTTOM_RIGHT, BOTTOM_RIGHT, TOP_RIGHT,
-        BOTTOM_RIGHT, BOTTOM_LEFT, TOP_LEFT, BOTTOM_RIGHT};
+        BOTTOM_RIGHT, BOTTOM_LEFT, TOP_LEFT, BOTTOM_RIGHT, BOTTOM_LEFT};
     /**
      * Centres in dp from the anchor corner, and diameters: the scheme "Joint" (preset 0). Reload is under the
      * right thumb; the plasmid switch sits above the left stick. The other presets replace single rows (PRESETS).
      * EVE is placed under the health bar.
      */
-    static final float[] DX = {158, 58, 150, 54, 250, 258, 128, 36, 30, 82, 34, 88, 30, 190, 330, 330, 420, 330, 330, 0, 330, 420, 400, 480, 560, 40, 236, 64, 80, 160};
-    static final float[] DY = {150, 204, 44, 102, 206, 118, 292, 248, 30, 30, 34, 34, 84, 180, 60, 230, 230, 230, 150, 0, 76, 76, 142, 142, 142, 40, 44, 186, 96, 258};
-    static final float[] SIZE = {96, 84, 70, 62, 62, 62, 50, 48, 44, 44, 44, 44, 44, 64, 56, 66, 66, 66, 62, 48, 62, 62, 62, 62, 62, 52, 64, 66, 46, 58};
+    static final float[] DX = {158, 58, 150, 54, 250, 258, 128, 36, 30, 82, 34, 88, 30, 190, 330, 330, 420, 330, 330, 0, 330, 420, 400, 480, 560, 40, 236, 64, 80, 160, 139};
+    static final float[] DY = {150, 204, 44, 102, 206, 118, 292, 248, 30, 30, 34, 34, 84, 180, 60, 230, 230, 230, 150, 0, 76, 76, 142, 142, 142, 40, 44, 186, 96, 258, 201};
+    static final float[] SIZE = {96, 84, 70, 62, 62, 62, 50, 48, 44, 44, 44, 44, 44, 64, 56, 66, 66, 66, 62, 48, 62, 62, 62, 62, 62, 52, 64, 66, 46, 58, 54};
     /** Setting "touchPreset": 0 joint, 1 two hands (weapon right, plasmid left), 2 triggers (both at the top for the index fingers). */
     static final int JOINT = 0, TWO_HANDS = 1, TRIGGERS = 2;
     static int preset = JOINT;
@@ -39,11 +39,11 @@ final class TouchLayout {
         {FIRE, BOTTOM_RIGHT, 140, 142, 96}, {ALT, BOTTOM_LEFT, 84, 192, 88}, {JUMP, BOTTOM_RIGHT, 138, 44, 66},
         {DUCK, BOTTOM_RIGHT, 48, 88, 62}, {WEAPON, BOTTOM_RIGHT, 240, 112, 62}, {USE, BOTTOM_RIGHT, 236, 198, 62},
         {SWITCH, BOTTOM_RIGHT, 222, 40, 64}, {MELEE, BOTTOM_RIGHT, 56, 226, 58}, {AIM, BOTTOM_RIGHT, 316, 56, 56},
-        {MORE, BOTTOM_LEFT, 34, 268, 48}, {BOARD, BOTTOM_LEFT, 162, 288, 50}}, {
+        {MORE, BOTTOM_LEFT, 34, 268, 48}, {BOARD, BOTTOM_LEFT, 162, 288, 50}, {TK_SHIELD, BOTTOM_RIGHT, 48, 158, 54}}, {
         {FIRE, BOTTOM_RIGHT, 70, 282, 92}, {ALT, BOTTOM_LEFT, 64, 228, 88}, {JUMP, BOTTOM_RIGHT, 132, 64, 68},
         {DUCK, BOTTOM_RIGHT, 53, 112, 62}, {USE, BOTTOM_RIGHT, 141, 150, 62}, {WEAPON, BOTTOM_RIGHT, 220, 84, 62},
         {SWITCH, BOTTOM_RIGHT, 304, 60, 64}, {AIM, BOTTOM_RIGHT, 226, 164, 56}, {MELEE, BOTTOM_RIGHT, 156, 295, 56},
-        {MORE, BOTTOM_LEFT, 34, 150, 48}, {BOARD, BOTTOM_LEFT, 146, 292, 50}}};
+        {MORE, BOTTOM_LEFT, 34, 150, 48}, {BOARD, BOTTOM_LEFT, 146, 292, 50}, {TK_SHIELD, BOTTOM_RIGHT, 53, 194, 54}}};
     private static float[] spec(int control) {
         if (preset > 0 && preset < PRESETS.length) for (float[] row : PRESETS[preset]) if (row[0] == control) return row;
         return new float[]{control, CORNER[control], DX[control], DY[control], SIZE[control]};
@@ -79,9 +79,9 @@ final class TouchLayout {
     /** The smallest designed combat control; below its scale the floor keeps the arc. */
     static final float SMALLEST_DP = 62;
     /** Combat controls follow the thumbs in left-handed mode; utilities keep their corner. */
-    static boolean mirrored(int control) { return control <= MORE || control == FIRE2 || (control >= AIM && control < INVENTORY) || control == PREVIOUS || control == NEXT || control == SWITCH || control == ALT2 || control == MELEE || (control >= BUTTON1 && control <= BUTTON3); }
+    static boolean mirrored(int control) { return control <= MORE || control == FIRE2 || (control >= AIM && control < INVENTORY) || control == PREVIOUS || control == NEXT || control == SWITCH || control == ALT2 || control == MELEE || control == TK_SHIELD || (control >= BUTTON1 && control <= BUTTON3); }
     /** Order of placement: what the thumb uses most claims its place first. */
-    static final int[] ORDER = {FIRE, ALT, JUMP, DUCK, WEAPON, USE, SWITCH, ALT2, MELEE, AIM, RESCUE, HARVEST, REROLL, HACK, PREVIOUS, NEXT, FIRE2, EVE, MORE, BOARD, PAUSE, SCORES, SETTINGS, KEYBOARD, MODE, BUTTON1, BUTTON2, BUTTON3, DIARY};
+    static final int[] ORDER = {FIRE, ALT, JUMP, DUCK, WEAPON, USE, SWITCH, ALT2, MELEE, AIM, RESCUE, HARVEST, REROLL, HACK, PREVIOUS, NEXT, FIRE2, EVE, MORE, BOARD, PAUSE, SCORES, SETTINGS, KEYBOARD, MODE, BUTTON1, BUTTON2, BUTTON3, DIARY, TK_SHIELD};
     /** Height of the default cluster in dp; scale is limited so it fits the safe area. */
     static final float CLUSTER_DP = 290;
 

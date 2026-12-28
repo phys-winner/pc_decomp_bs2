@@ -38,6 +38,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.bioshock2.port.launcher.FpsOverlay;
 import org.bioshock2.port.launcher.Launch;
+import org.bioshock2.port.launcher.MovieVoicePack;
 
 public final class GameActivity extends Activity implements SurfaceHolder.Callback {
     static native void nativeSurface(Surface surface);
@@ -1352,7 +1353,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 GameArchive archive = archiveMounted() ? GameArchive.of(game) : null;
                 boolean archiveOverlays = !GraphicsDefaults.switchedOff(new File(userdataFolder, userdataProfile),
                     "BIOSHOCK_ARCHIVE_OVERLAYS");
-                OverlayPreparer.Result prepared = OverlayPreparer.prepare(this, game, "fixes", archiveOverlays ? archive : null, percent -> {
+                OverlayPreparer.Result prepared = OverlayPreparer.prepare(this, "fixes", archiveOverlays ? archive : null, percent -> {
                     if (percent == shown[0]) return;
                     shown[0] = percent;
                     overlayStatus("Подготовка исправлений… " + percent + "%");
@@ -1365,10 +1366,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 }
                 String text = effectiveTextLanguage(), voice = effectiveVoiceLanguage();
                 File view = OverlayPreparer.languageView(this, game, text, voice,
-                    portPreferences == null || portPreferences.getBoolean("nativeMenu", true), archive, prepared.archived, russian);
+                    portPreferences == null || portPreferences.getBoolean("nativeMenu", true), archive, prepared, russian);
                 android.system.Os.setenv("PORT_CONTENT_OVERLAY", view.getAbsolutePath(), true);
                 android.system.Os.setenv("PORT_OPTION_GAME_LANGUAGE", text, true);
-                android.system.Os.setenv("PORT_OPTION_VOICE_LANGUAGE", voice, true);
+                // Resolve movie language independently. The voice ZIP can supply movies
+                // even if the main data set has only English in-game speech banks.
+                boolean moviePack = MovieVoicePack.mount(this, LauncherHooks.voiceLanguage(this));
+                android.system.Os.setenv("PORT_OPTION_VOICE_LANGUAGE", moviePack ? "rus" : voice, true);
                 final String readyTree = russian != null ? "combined" : "fixes";
                 handler.post(() -> {
                     overlayPreparing = false;
@@ -1376,7 +1380,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                     if (isFinishing()) return;
                     portLanguage();
                     if (russianDataMissing) android.widget.Toast.makeText(this,
-                        "В данных игры нет русских файлов: игра запустится на английском.\nNo Russian files in the game data: the game starts in English.",
+                        moviePack ? text("Russian audio is available only in the included movies.",
+                            "Русская озвучка доступна только для роликов из дополнения.") :
+                            "В данных игры нет русских файлов: игра запустится на английском.\nNo Russian files in the game data: the game starts in English.",
                         android.widget.Toast.LENGTH_LONG).show();
                     startIfReady();
                 });

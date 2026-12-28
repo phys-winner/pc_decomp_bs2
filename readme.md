@@ -1,6 +1,6 @@
 # pc_decomp_bs2
 
-**Version `0.1.1-dev`** · Experimental Android ARM64 port of BioShock™ 2 Classic.
+**Version `0.2-dev`** · Experimental Android ARM64 port of BioShock™ 2 Classic.
 The port recompiles the original Windows x86 code ahead of time and runs it with
 an Android Win32 compatibility layer. Its native Direct3D 10 backend supports
 OpenGL ES and Vulkan, with touch controls, gamepad, keyboard and mouse input.
@@ -50,12 +50,43 @@ converted files are a cache and can be deleted.
 
 Russian text and voices come from your game data; the APK does not contain them.
 
+The v2 game ZIP includes the Russian movie voices. With older game data,
+keep `bioshock2-movie-voices-ru.zip` on the device. Once the main game data
+is ready, use **Russian movie voices → Choose voice ZIP** in the launcher.
+Choose **Russian** for the voice language, or **Same as text** with Russian
+text. The selection persists across starts. **Disconnect** leaves the ZIP
+and the game data untouched.
+
+The game reads the selected ZIP directly. It stores only an index and the
+selection. Each WAV must be uncompressed at
+`SP/Content/BinkMovies/<movie>_rus.wav`. These tracks take priority over
+older loose WAVs in `userdata/BinkMovies/` and over tracks in the main game
+data. Missing tracks fall back to those sources, then to the original
+movie audio. The optional ZIP contains only movie soundtracks. The main
+game data supplies the text and dialogue banks.
+
+To prepare the optional ZIP from extracted PCM files, run the following
+command.
+
+```powershell
+python tools/pack_movie_voices.py path/to/extracted-localization game-data.zip bioshock2-movie-voices-ru.zip
+```
+
 ## Controls and settings
 
 Touch layouts, aim assist, field of view, render scale, frame limit and the other
 port options are on the **Port settings** pages of the game's own menu.
-The touch design is described in [docs/touch-controls.md](docs/touch-controls.md)
-(in Russian).
+
+- **Find ADAM bodies.** Hold the health bar or tap **More** to open the
+  action wheel. Select **ADAM** to hold R for two seconds. For a longer
+  hold, keep your finger on the sector until the wheel closes, then lift
+  your finger when you want to release R. The game decides when to show
+  the trail.
+- **Telekinesis shield.** Pick up an object with Telekinesis and keep the
+  plasmid button down. Hold the shield icon with a second finger to bring
+  the object in front of you (Alt). Release the shield to lower it.
+
+See [the Russian touch guide](docs/touch-controls.md) for more details.
 
 ## Known limitations
 

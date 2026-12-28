@@ -12,7 +12,7 @@ public class TouchSchemeTest {
     static int failures,checks;
     static void check(boolean ok, String what) { ++checks;if (!ok) { ++failures; System.out.println("FAIL " + what); } }
     static final int[] ALWAYS = {TouchLayout.FIRE, TouchLayout.ALT, TouchLayout.JUMP, TouchLayout.DUCK, TouchLayout.USE, TouchLayout.WEAPON,
-        TouchLayout.SWITCH, TouchLayout.ALT2, TouchLayout.MELEE, TouchLayout.AIM, TouchLayout.HACK, TouchLayout.MORE, TouchLayout.BOARD, TouchLayout.EVE, TouchLayout.DIARY};
+        TouchLayout.SWITCH, TouchLayout.ALT2, TouchLayout.MELEE, TouchLayout.AIM, TouchLayout.HACK, TouchLayout.MORE, TouchLayout.BOARD, TouchLayout.EVE, TouchLayout.DIARY, TouchLayout.TK_SHIELD};
     static java.util.Map<Integer, float[]> layout(float w, float h, float dp, int preset, int buttons, boolean two, StringBuilder moved) {
         return layout(w,h,dp,preset,buttons,two,1,moved);
     }
@@ -104,6 +104,12 @@ public class TouchSchemeTest {
             "resurrection is a live gameplay context with unknown-focus Use visibility");
         check(TouchInput.AMMO_DOWN==(1<<19),"AMMO_DOWN retains touch bit 19");
         String input=text("android/host/input.c");
+        check(def.contains("Alt=TKShield")&&def.contains("StartTKShield | onRelease ReleaseTKShield")&&
+            def.contains("R=HandleReload")&&def.contains("DaddySenseTriggerButtonPressed | onHold DaddySenseTriggerButtonHeld | onRelease DaddySenseTriggerButtonReleased")&&
+            def.contains("B=HackHarvestAndExitScout")&&def.contains("M=ShowHelp"),"original shield, search, harvest and help aliases");
+        check(TouchInput.RELOAD==(1<<23)&&TouchInput.HACK==(1<<25)&&TouchInput.TK_SHIELD==(1<<26)&&TouchInput.HELP==(1<<12)&&
+            input.contains("'R',0xA2,'B',0xA4")&&input.contains("case 0xA4: return 0x38")&&input.contains("'Q','L','M'"),
+            "R, B and M stay distinct from left Alt and right click");
         check(input.contains("0x75,0xDD,'T','Z'")&&input.contains("case 0xDD: return 0x1B"),
             "AMMO_DOWN maps to VK_OEM_6 and DIK_RBRACKET");
         check(input.contains("touch_key_locked(keys[bit], down)")&&input.contains("touch_keys[vk] = down != 0")&&
@@ -265,6 +271,16 @@ public class TouchSchemeTest {
         check(gaps.stepFrom(0,0,1)==2&&gaps.stepFrom(0,0,2)==3&&gaps.stepFrom(0,2,-1)==0,
             "multi-step loadout swipes skip empty slots exactly once");
         check(!new Loadout("").known && new Loadout("|").known && new Loadout("|").count(0) == 0, "empty loadout");
+        check(!new Loadout(null).telekinesisEquipped()&&!new Loadout("|TelekinesisBasicAbility").telekinesisEquipped()&&
+            !new Loadout("Drill*|TelekinesisBasicAbility,SecurityCommandBasicAbility*").telekinesisEquipped()&&
+            new Loadout("Drill*|TelekinesisBasicAbility*,SecurityCommandBasicAbility").telekinesisEquipped()&&
+            new Loadout("|PlayerTelekinesisBasicAbility2*").telekinesisEquipped(),"only the equipped plasmid exposes the shield");
+        check(TouchLayout.mirrored(TouchLayout.TK_SHIELD)&&!TouchLayout.defaultRadial(TouchLayout.TK_SHIELD)&&
+            "tkshield".equals(TouchLayout.NAMES[TouchLayout.TK_SHIELD]),"shield follows handedness and has its own editor id");
+        int heldObject=TouchVisibility.TK_HOLDING;
+        check(TouchVisibility.showShield(heldObject,true)&&!TouchVisibility.showShield(heldObject,false)&&
+            !TouchVisibility.showShield(0,true)&&!TouchVisibility.showShield(heldObject|TouchVisibility.MOVEMENT_ONLY,true),
+            "shield requires an object in Telekinesis and unrestricted gameplay");
         check(l.name(0, 1, true).equals("Клепальный молоток") && new Loadout("NewGun|").name(0, 0, false).equals("New Gun") &&
             new Loadout("PlayerRivetGun|IncinerationBasicAbility").name(0, 0, false).equals("Rivet Gun") &&
             new Loadout("|IncinerationBasicAbility2").name(1, 0, false).equals("Incinerate!"), "names");
@@ -275,6 +291,7 @@ public class TouchSchemeTest {
         for (float[] s : screens) for (int preset = 0; preset < 3; ++preset) for (int buttons : TouchLayout.BUTTON_COUNTS) for (int two = 0; two < 2; ++two) {
             StringBuilder moved = new StringBuilder();
             java.util.Map<Integer, float[]> all = layout(s[0], s[1], s[2], preset, buttons, two == 1, moved);
+            check(all.containsKey(TouchLayout.TK_SHIELD),"shield fits "+names[preset]+" "+s[0]+" "+buttons+" "+two);
             java.util.List<Integer> keys = new ArrayList<>(all.keySet());
             for (int i = 0; i < keys.size(); ++i) for (int k = 0; k < i; ++k) {
                 float[] a = all.get(keys.get(i)), b = all.get(keys.get(k));
@@ -296,6 +313,11 @@ public class TouchSchemeTest {
         check(TouchLayout.DY[TouchLayout.BOARD]==292,"default BOARD moves up 56 dp");
         for(int preset=0;preset<3;++preset) {
             TouchLayout.preset=preset;
+            for(boolean leftHanded:new boolean[]{false,true}) {
+                float[] shield=TouchLayout.anchor(TouchLayout.TK_SHIELD,0,0,960,720,1,1,leftHanded);
+                float[] fire=TouchLayout.anchor(TouchLayout.ALT,0,0,960,720,1,1,leftHanded);
+                check((shield[0]<480)!=(fire[0]<480),"shield and plasmid fire sit on opposite sides for two thumbs");
+            }
             float[] board=TouchLayout.anchor(TouchLayout.BOARD,0,0,960,720,1,1,false);
             float expected=preset==1?288:292;
             check(720-board[1]==expected,"BOARD preset vertical shift "+preset);

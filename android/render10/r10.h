@@ -410,7 +410,7 @@ typedef struct r10_backend {
     /* The w x h texels at x,y of a 2D subresource with 8-bit four-channel texels, in its Direct3D byte order with rows
      * of w * 4 bytes; malloc'ed, NULL when it cannot be read. Waits for the GPU (D3DX10LoadTextureFromTexture). */
     uint8_t *(*read_region)(r10_device *d, r10_resource *r, uint32_t sub, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
-    /* The sw x sh top-left region of the back buffer upscaled into all of it: R10_UPSCALE_FSR1 (EASU, then RCAS with
+    /* The sw x sh top-left region of the back buffer upscaled into all of it: bilinear, R10_UPSCALE_FSR1 (EASU, then RCAS with
      * `sharpness` stops) or R10_UPSCALE_SGSR1 (one pass, `sharpness` not used).  bb NULL only prepares the passes.
      * 1 when done (or ready), 0 when unavailable. */
     int (*upscale)(r10_device *d, int mode, r10_resource *bb, uint32_t sw, uint32_t sh, float sharpness);
@@ -658,7 +658,7 @@ void r10_demand_thread_setup(void);
 /* Letterboxed destination of a w x h image in a dw x dh window. */
 void r10_fit(uint32_t sw, uint32_t sh, uint32_t dw, uint32_t dh, int32_t *x, int32_t *y, int32_t *w, int32_t *h);
 /* The port setting "upscaler" (bioshock_render10.c): 0 is the bilinear stretch, 2 was FSR 1 in an old build. */
-enum { R10_UPSCALE_FSR1 = 1, R10_UPSCALE_SGSR1 = 3 };
+enum { R10_UPSCALE_BILINEAR = 0, R10_UPSCALE_FSR1 = 1, R10_UPSCALE_SGSR1 = 3 };
 /* FsrEasuCon and FsrRcasCon of AMD FSR1: an iw x ih image whose vw x vh top-left region becomes ow x oh. */
 void r10_fsr_constants(uint32_t easu[16], uint32_t rcas[4], float vw, float vh, float iw, float ih, float ow, float oh,
                        float sharpness);
@@ -674,6 +674,7 @@ const uint32_t *r10_area_copy_box(const r10_resource *dst, uint32_t dst_sub, uin
                                   const r10_resource *src, uint32_t src_sub, const uint32_t *box, uint32_t out[6]);
 /* r10_scene_dirty.c (BIOSHOCK_SCENE_DIRTY): copies of the scene colour take only what was drawn since the last one. */
 void r10_scene_dirty_install(r10_device *d);
+int r10_rigid_position_row(uint64_t hash);
 /* r10_vulkan.c, for it: what the GPU reads of a constant buffer and of a static vertex buffer (NULL: not known), and two
  * pictures of the same size read back into one mapped buffer, the second behind the first (a ticket or -1). */
 #define R10_VK_PAIR_READS 4

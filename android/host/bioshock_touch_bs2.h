@@ -922,12 +922,30 @@ void void_touch_loadout(char *out, size_t size)
     snprintf(out, size, "%s", loadout_text);
     pthread_mutex_unlock(&loadout_lock);
 }
+/* ShockGame's TK shield is a modifier of AltFire while holding an object.
+ * Follow GetHands().GetCurrentAbility() to the live instance. ActiveAbility
+ * is only a class and does not tell us whether the grab has succeeded.
+ * Read the containing word so a state transition invalidates the touch memo. */
+static int touch_can_shield(uint32_t pawn)
+{
+    uint32_t hands = touch_object_property(pawn, "Hands");
+    uint32_t left = touch_object_property(hands, "LeftHand");
+    uint32_t ability = touch_object_property(left, "CurrentAbility");
+    uint32_t cls = touch_class(ability);
+    if (!touch_is_a(cls, "TelekinesisAbility")) return 0;
+    uint32_t state = touch_field(cls, "State", "ByteProperty");
+    uint32_t offset = touch_get(state, 0x6C);
+    if (offset < 0x28 || offset > 65535) return 0;
+    uint32_t word = touch_get(ability, offset & ~3u);
+    return ((word >> (8u * (offset & 3u))) & 255u) == 2; /* ETelekinesisState.kHOLDING */
+}
 static void touch_details_full(touch_snapshot s, uint32_t out[2])
 {
     if (s.input == 1) out[1] |= 1u << 12;
     if (s.input == 2) out[1] |= 1u << 14;
     if (s.player && s.pawn) {
         if (s.input == 0 && touch_player_zoomed(s.player)) out[1] |= 1u << 10;
+        if (s.input == 0 && touch_can_shield(s.pawn)) out[1] |= 1u << 19;
         uint32_t cls = touch_class(s.pawn), offset = touch_typed_property(cls, "Health", "FloatProperty");
         if (offset && touch_member(s.pawn, offset) && isfinite(MEMF(s.pawn + offset))) {
             out[0] |= 1u << 20;
