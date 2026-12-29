@@ -48,6 +48,7 @@ final class PortMenu {
         add("anisotropy", WHOLE, 1, 16, 16);
         add("playerFov", WHOLE, 55, 120, 75);
         add("weaponFov", WHOLE, 40, 100, 60);
+        add("helmetMode", WHOLE, 0, 2, 0);
         onOff("hdr", true);
         onOff("hdrOutput", false);
         onOff("pcColors", false);

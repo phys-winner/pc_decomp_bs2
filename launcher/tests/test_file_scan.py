@@ -32,6 +32,7 @@ class FileScanCheck {
     void inspectFiles(FileStatus next){
         if(fail)throw new IllegalStateException("unreadable");
         next.ready.addAll(disk.ready);next.missing.putAll(disk.missing);next.conflict=disk.conflict;
+        next.actions.addAll(disk.actions);
         next.unavailableArchives.addAll(disk.unavailableArchives);next.downloads=disk.downloads;
     }
     <T>void background(Callable<T> work,Consumer<T> done,Consumer<Throwable> error){
@@ -58,6 +59,13 @@ class FileScanCheck {
 
         c.rescanFiles();c.disk.ready.add(c.selected);c.complete();
         assert c.ready(c.selected)&&c.renders==1&&c.refreshed==c.ALL_SECTIONS;
+        c.disk.actions.add(c.selected);c.rescanFiles();c.complete();
+        assert c.ready(c.selected)&&c.installed.actions.contains(c.selected)&&c.refreshed==c.ALL_SECTIONS
+            : "actions can appear after an option change with the same game files";
+        c.rescanFiles();c.complete();assert Arrays.equals(c.refreshed,new int[]{Texts.PLAY});
+        c.disk.actions.clear();c.rescanFiles();c.complete();
+        assert c.ready(c.selected)&&c.installed.actions.isEmpty()&&c.refreshed==c.ALL_SECTIONS&&c.renders==1
+            : "actions can disappear without changing readiness or rechecking the renderer";
         c.rescanFiles();c.disk.ready.clear();c.complete();
         assert !c.ready(c.selected)&&c.refreshed==c.ALL_SECTIONS : "removed files hide settings";
         c.disk.downloads=Collections.singletonList(new File("game.zip"));c.rescanFiles();c.complete();

@@ -343,6 +343,13 @@ public class GroupUiCheck extends Activity {
         assert guided.renderer.getChildCount()==0 && guided.texturesBox.getChildCount()==0 && guided.options.getChildCount()==0 : "game settings hidden before files are found";
         guided.selected.ready=true;guided.refresh(Texts.PLAY,Texts.GAME_FILES);
         assert guided.gameSettingsVisible : "successful file discovery reveals game settings";
+        assert guided.gameActions.getVisibility()==View.GONE;
+        guided.installed.actions.add(guided.selected);guided.refresh(Texts.GAME_FILES);
+        assert guided.gameActions.getVisibility()==View.VISIBLE&&guided.gameSettingsVisible;
+        guided.installed.actions.clear();guided.refresh(Texts.GAME_FILES);
+        assert guided.gameActions.getVisibility()==View.GONE&&guided.gameSettingsVisible
+            : "hiding optional tools must keep the game settings";
+        guided.installed.actions.add(guided.selected);guided.refresh(Texts.GAME_FILES);
         assert !guided.filesExpanded&&guided.promptedFiles==null;
         assert button(guided.distributions,Texts.PLAY).enabled&&button(guided.distributions,Texts.PLAY).effect==2;
         Work.current=new Work.Job(Texts.TEXTURES);guided.refresh(Texts.PLAY);
@@ -354,6 +361,7 @@ public class GroupUiCheck extends Activity {
         button(guided.distributions,Texts.PLAY).click.run();guided.refresh(Texts.PLAY,Texts.GAME_FILES);
         assert ((LinearLayout)guided.distributions.getChildAt(0)).getChildCount()==4 : "no duplicate actions after play/reopen";
         guided.selected.ready=false;guided.spec.gogInstaller="installer.exe";guided.refresh(Texts.PLAY,Texts.GAME_FILES);
+        assert guided.gameActions.getVisibility()==View.GONE : "incomplete games never show port tools";
         assert guided.filesExpanded&&button(guided.files,Texts.GOG_IMPORT).effect==1;
         button(guided.files,Texts.ARCHIVE).click.run();assert guided.picked==Pickers.ZIP;
         button(guided.files,Texts.RETRY_CHECK).click.run();assert guided.filesExpanded;

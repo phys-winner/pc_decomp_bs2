@@ -38,6 +38,8 @@ def settings():
         result[key] = (int(value), restart == "true")
     result["anisotropy"] = (int(re.search(r'getInt\("anisotropy", (\d+)\)', page)[1]), True)
     result["renderResolution"] = (int(re.search(r"RENDER_DEFAULT = (\d+);", (ROOT / "android/app/src/org/bioshock2/port/NativeProfile.java").read_text("utf-8"))[1]), True)
+    assert '"helmetMode"' in page and 'page.prefs.helmetMode(), false' in page
+    result["helmetMode"] = (0, False)
     result["fpsLimit"] = (0, False)
     result["renderScale"], result["upscaler"] = (100, False), (0, False)
     for slot in range(1, 4):

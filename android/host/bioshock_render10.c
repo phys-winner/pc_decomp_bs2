@@ -418,8 +418,20 @@ void void_bioshock_render_register(void)
     void_dispatch_add(0x10CDE710u, scene_end);
 }
 
+/* Published by the UI thread, sampled by the renderer once per helmet frame. */
+static int helmet_mode;
+int void_bioshock_helmet_mode(void) { return __atomic_load_n(&helmet_mode, __ATOMIC_ACQUIRE); }
+
 #ifdef UT3_ANDROID_APP
 #include <jni.h>
+JNIEXPORT void JNICALL Java_org_bioshock2_port_GameActivity_nativeHelmetMode(JNIEnv *env, jclass type, jint mode)
+{
+    (void)env; (void)type;
+    if (mode < 0 || mode > 2) mode = 0;
+    __atomic_store_n(&helmet_mode, mode, __ATOMIC_RELEASE);
+    void_log("[r10] helmetMode=%d", mode);
+}
+
 JNIEXPORT void JNICALL Java_org_bioshock2_port_GameActivity_nativeRenderOptions(JNIEnv *env, jclass type,
     jint percent, jint mode)
 {

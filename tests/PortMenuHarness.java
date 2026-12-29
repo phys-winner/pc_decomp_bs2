@@ -41,6 +41,12 @@ public final class PortMenuHarness {
             check(Float.parseFloat(first) == Float.parseFloat(defaults.get(key)), key + ": default " + first + ", expected " + defaults.get(key));
         }
         check(changes == 0, "reading must not write");
+        check(prefs.helmetMode() == 0, "missing helmet preference defaults to off");
+        for (String mode : new String[]{"1", "2", "0"}) {
+            check(value(PortMenu.answer(host, "helmetMode=" + mode), "helmetMode").equals(mode), "helmet menu");
+            prefs.save();
+            check(new PortPreferences(folder).helmetMode() == Integer.parseInt(mode), "persisted helmet mode");
+        }
         String[][] writes = {{"hdr", "0"}, {"physics60", "1"}, {"steadyLook", "1"}, {"communityEve", "0"}, {"playerFov", "90"},
             {"touchSensitivity", "0.5"}, {"touchButton2", "9"}, {"touchDuckMode", "0"}, {"anisotropy", "4"}, {"fpsLimit", "90"},
             {"hapticStrength", "0.25"}, {"touchStickDeadZone", "0"}, {"padLookAcceleration", "1"}};
@@ -55,7 +61,7 @@ public final class PortMenuHarness {
             prefs.getBoolean("padLookAcceleration", false) && prefs.getInt("touchDuckMode", 1) == 0 && prefs.getInt("touchButton2", 0) == 9 &&
             prefs.getInt("playerFov", 0) == 90 && prefs.getFloat("playerFov", 0) == 90 && prefs.getInt("anisotropy", 0) == 4, "stored types");
         int before = changes;
-        for (String bad : new String[]{"playerFov=300", "touchButton1=10", "hdr=2", "steadyLook=-1", "touchScale=NaN", "fpsLimit=61", "touchOpacity="})
+        for (String bad : new String[]{"helmetMode=-1", "helmetMode=3", "playerFov=300", "touchButton1=10", "hdr=2", "steadyLook=-1", "touchScale=NaN", "fpsLimit=61", "touchOpacity="})
             value(PortMenu.answer(host, bad), bad.substring(0, bad.indexOf('=')));
         check(changes == before, "a refused value must not write");
         for (String bad : new String[]{null, "", "=1", "language", "unknown=1", "get=unknown", "renderer=gles"})

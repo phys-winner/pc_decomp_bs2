@@ -258,18 +258,6 @@ final class GameControls extends View implements SensorEventListener {
     private int[] pieItems=new int[0];
     private float pieX,pieY,pieR,pieStartX,pieStartY;
     private String pieHint;
-    // Let a swipe cross the sector without triggering reload. Once the finger settles,
-    // transfer it to TouchInput so the game gets DaddySenseTriggerButtonHeld until UP.
-    private final Runnable adamHold=new Runnable() {
-        @Override public void run() {
-            if(!pieOpen||pieId<0||pieSelected<0||pieItems[pieSelected]!=FIND_ADAM_ITEM||
-                !playing||editing||cursorContext!=GameActivity.nativeTouchContext())return;
-            int id=pieId;
-            closePie();
-            if(input.down(id,pieX,pieY,TouchInput.RELOAD,TouchInput.BUTTON,SystemClock.uptimeMillis()))
-                haptic(HapticFeedbackConstants.LONG_PRESS);
-        }
-    };
     // One-time hints.
     private int hintsSeen;
     private String hintText;
@@ -615,7 +603,8 @@ final class GameControls extends View implements SensorEventListener {
     void requestSettingsReload() { settingsPending=true;applyPendingSettings(); }
     private void applyPendingSettings() {
         // A native UI click can still await mouse-poll acknowledgement after Android UP.
-        if(settingsPending&&!editing&&(cursorContext&3)!=3&&menuId<0&&!input.hasContacts()&&!imeRequested)reloadSettings();
+        if(settingsPending&&!editing&&!pieOpen&&(cursorContext&3)!=3&&menuId<0&&
+            !input.hasContacts()&&!input.latched(TouchInput.RELOAD)&&!imeRequested)reloadSettings();
     }
     private static float clamp(float value,float minimum,float maximum) {
         return Math.max(minimum,Math.min(maximum,value));
@@ -652,7 +641,7 @@ final class GameControls extends View implements SensorEventListener {
         menuId=editId=pinchId=toolId=toolPressed=mapPinchId=-1;mapPinchDone=false;
         weaponId=scoresId=swallowed=scrubId=-1;weaponPicker=false;
         for(int i=0;i<utility.length;++i)utility[i]=-1;
-        removeCallbacks(adamHold);pieOpen=false;pieId=-1;pieSelected=-1;
+        closePie();
         sensorTime=0; gyroActive=false; stopGyro(); invalidate();
     }
     void hideKeyboard() {
@@ -1716,6 +1705,10 @@ final class GameControls extends View implements SensorEventListener {
             if(!java.util.Arrays.equals(visualBefore,visualAfter))invalidate();
             mapPinch(event);
         } else if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_POINTER_UP) {
+            // Android can cancel just one pointer (e.g. palm rejection) while other fingers keep playing.
+            if(pieOpen&&id==pieId&&(event.getFlags()&MotionEvent.FLAG_CANCELED)!=0) {
+                closePie();return true;
+            }
             mapPinch(event); // a quick pinch may end before the probe answered its last MOVE
             if(id==mapPinchId) { mapPinchId=-1;invalidate();return true; }
             if(inventoryBar.owns(id)) {
@@ -2189,7 +2182,7 @@ final class GameControls extends View implements SensorEventListener {
             (vehicleFlags&(CONTEXT_RESCUE|CONTEXT_HARVEST))!=0?text("Harvest","Сбор"):text("Hack","Взлом");
         case TouchInput.RESCUE:return full?text("Rescue Little Sister","Спасти Сестричку"):text("Rescue","Спасти");
         case DIARY_ITEM:return full?text("Audio diary","Аудиодневник"):text("Diary","Дневник");
-        case FIND_ADAM_ITEM:return full?text("Hold to find an ADAM corpse (R)","Удерживайте для поиска тела с АДАМ (R)"):text("ADAM","АДАМ");
+        case FIND_ADAM_ITEM:return full?text("Release to find an ADAM corpse","Отпустите для поиска тела с АДАМом"):text("ADAM","АДАМ");
         case TouchInput.AMMO_UP:return full?text("Previous ammo type","Предыдущие патроны"):text("Ammo-","Патр.-");
         case TouchInput.AMMO_DOWN:return full?text("Next ammo type","Следующие патроны"):text("Ammo+","Патр.+");
         case SEATS:return full?text("Plasmids and ammo types","Плазмиды и типы патронов"):text("Ammo","Патроны");
@@ -2231,13 +2224,7 @@ final class GameControls extends View implements SensorEventListener {
     }
     private void closePie() {
         if(!pieOpen)return;
-        removeCallbacks(adamHold);
         pieOpen=false;pieId=-1;pieSelected=-1;pieSource=-1;invalidate();
-    }
-    private void selectSector(int index) {
-        removeCallbacks(adamHold);
-        pieSelected=index;
-        if(index>=0&&pieItems[index]==FIND_ADAM_ITEM)postDelayed(adamHold,250);
     }
     /** True when the pie consumed this new contact. */
     private boolean pieDown(int id,float x,float y) {
@@ -2247,7 +2234,7 @@ final class GameControls extends View implements SensorEventListener {
             // A kept-open pie is dismissed by the next touch elsewhere, which does nothing else.
             closePie();swallowed=id;return true;
         }
-        pieId=id;pieSticky=true;selectSector(hit>=0?hit:-1);invalidate();
+        pieId=id;pieSticky=true;pieSelected=hit>=0?hit:-1;invalidate();
         return true;
     }
     private void pieMove(float x,float y) {
@@ -2260,7 +2247,7 @@ final class GameControls extends View implements SensorEventListener {
         }
         if(next<0)next=-1;
         if(next!=pieSelected) {
-            selectSector(next);
+            pieSelected=next;
             if(next>=0)haptic(HapticFeedbackConstants.CLOCK_TICK);
         }
     }
@@ -2281,9 +2268,8 @@ final class GameControls extends View implements SensorEventListener {
     }
     private void pieSelect(int item) {
         haptic(HapticFeedbackConstants.VIRTUAL_KEY);
-        // A tap (including accessibility clicks) gives the player a short look at the trail.
-        // A longer press already transferred to the finger and never reaches this path.
-        if(item==FIND_ADAM_ITEM){input.toggleAdamSearch();return;}
+        // Selection is committed on UP (or an accessibility click), regardless of dwell time.
+        if(item==FIND_ADAM_ITEM){input.startAdamSearch();return;}
         // "[" = AmmoSelectionDown, the other way round than AMMO_DOWN, whose native key is "]" = AmmoSelectionUp (DefUser.ini).
         if(item==TouchInput.AMMO_UP){activity().pulseExtraTouchKey(item,0xDB,cursorContext);return;}
         if(item==EVE_ITEM){pulseAction(TouchInput.EVE);return;}

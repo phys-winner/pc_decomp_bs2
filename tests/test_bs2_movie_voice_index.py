@@ -1,4 +1,4 @@
-"""Use the rendered launcher classes to index valid and broken movie voice packs on the host."""
+"""Test voice packs and detection in installed data. BS2_TEST_V2_ZIP optionally checks a real game ZIP."""
 import json
 import os
 from pathlib import Path
@@ -45,6 +45,19 @@ class VoiceTest {
         System.out.println("Movie voice ZIP checks passed: " + args.length / 2);
     }
 }
+
+class GameIndex {
+    public static void main(String[] args) throws Exception {
+        java.util.List<Glob> needed = new java.util.ArrayList<>();
+        for (int i = 2; i < args.length; i++) needed.add(new Glob(args[i]));
+        try (FileInputStream file = new FileInputStream(args[0]); Zip zip = new Zip(file.getChannel())) {
+            StoredArchive.Plan plan = StoredArchive.plan(zip, "", needed);
+            StoredArchive.writeIndex(plan, zip.length(), StoredArchive.fingerprint(zip), new File(args[1]));
+            System.out.println(args[1] + ": " + plan.items.size() + " entries, " + plan.sidecarFiles +
+                               " sidecars, " + zip.length() + " bytes in ZIP");
+        }
+    }
+}
 """
 
 
@@ -54,6 +67,32 @@ def pcm(channels=1, extra=b"", rate=44100):
     samples = bytes(align * 128)
     chunks = extra + header + struct.pack("<4sI", b"data", len(samples)) + samples
     return struct.pack("<4sI4s", b"RIFF", len(chunks) + 4, b"WAVE") + chunks
+
+
+def check_installed(folder, java, package):
+    spec = json.loads((ROOT / "android/port.json").read_text(encoding="utf-8"))
+    needed = spec["distributions"][0]["parts"][0]["needed"]
+    (folder / "track.wav").write_bytes(pcm())
+
+    def index(label, source):
+        subprocess.run([*java, package + ".GameIndex", source, label + ".zmi", *needed], cwd=folder, check=True)
+
+    # Keep both the entry count and the archive length unchanged between editions.
+    for label in ("old", "new", "mixed"):
+        source = folder / (label + ".zip")
+        with zipfile.ZipFile(source, "w") as archive:
+            for name in (INTRO, LAMB):
+                path = name.replace("_rus.wav", "_int.wav") if label == "old" else name
+                method = zipfile.ZIP_DEFLATED if label == "mixed" and name == LAMB else zipfile.ZIP_STORED
+                archive.writestr(path, pcm(), method)
+        index(label, source)
+    old, new = [(folder / (label + ".zmi")).read_bytes() for label in ("old", "new")]
+    assert old[:16] == new[:16] and old[16:48] != new[16:48]
+    if os.environ.get("BS2_TEST_V2_ZIP"):
+        index("full", Path(os.environ["BS2_TEST_V2_ZIP"]).resolve())
+    # A launcher and a subsequent game process share disk-backed State.
+    for action in ("seed", "reopen"):
+        subprocess.run([*java, "org.bioshock2.port.MovieVoicesTest", action], cwd=folder, check=True)
 
 
 def test_movie_voice_index():
@@ -67,9 +106,11 @@ def test_movie_voice_index():
             "--manifest", ROOT / "android/app/AndroidManifest.xml", "--out", folder / "launcher"]))
         harness = folder / "VoiceTest.java"
         harness.write_text(HARNESS, encoding="utf-8")
-        java = ROOT / "android/app/src/org/bioshock2/port/launcher"
+        app = ROOT / "android/app/src/org/bioshock2/port"
         subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-encoding", "UTF-8", "-cp", jar,
-                        "-d", folder, *launcher["sources"], *java.glob("MovieVoice*.java"), harness], check=True)
+                        "-d", folder, *launcher["sources"], *(app / "launcher").glob("MovieVoice*.java"),
+                        app / "GameArchive.java", app / "MovieVoices.java", harness,
+                        ROOT / "tests/MovieVoicesTest.java"], check=True)
         cases = []
 
         def case(label, *entries, count=0, method=zipfile.ZIP_STORED):
@@ -111,12 +152,13 @@ def test_movie_voice_index():
                 count = sum(not entry.is_dir() for entry in archive.infolist())
                 assert count > 0
                 cases.extend([str(count), addon])
-        subprocess.run(["java", "-Xmx64m", "-cp", os.pathsep.join(map(str, (folder, jar))),
-                        launcher["package"] + ".VoiceTest", *cases], cwd=folder, check=True)
+        java = ["java", "-ea", "-Xmx64m", "-cp", os.pathsep.join(map(str, (folder, jar)))]
+        subprocess.run([*java, launcher["package"] + ".VoiceTest", *cases], cwd=folder, check=True)
         for i in range(0, len(cases), 2):
             if int(cases[i]):
                 index = (folder / f"test-{i}.zmi").read_bytes()
                 assert struct.unpack_from("<4sIQ", index) == (b"ZMI1", int(cases[i]), cases[i + 1].stat().st_size)
+        check_installed(folder, java, launcher["package"])
 
 
 if __name__ == "__main__":

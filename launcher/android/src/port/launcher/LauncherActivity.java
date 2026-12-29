@@ -70,6 +70,7 @@ public final class LauncherActivity extends Activity {
     private static final class FileStatus {
         final Set<File> unpacked = new LinkedHashSet<>();
         final java.util.Set<Spec.Distribution> ready = new java.util.HashSet<>();
+        final java.util.Set<Spec.Distribution> actions = new java.util.HashSet<>();
         final java.util.Map<Spec.Part, List<String>> missing = new java.util.HashMap<>();
         final Set<Spec.Part> unavailableArchives = new java.util.HashSet<>();
         List<File> downloads = java.util.Collections.emptyList();
@@ -384,7 +385,14 @@ public final class LauncherActivity extends Activity {
                 if (result.conflict == null && directory)
                     result.conflict = hooks.installationProblem(this, d.id, p.id, folder);
             }
-            if (complete) result.ready.add(d);
+            if (complete) {
+                result.ready.add(d);
+                try {
+                    if (hooks.showLauncherActions(this, d.id)) result.actions.add(d);
+                } catch (RuntimeException e) {
+                    Work.warn("Cannot check launcher actions for " + d.id, e);
+                }
+            }
         }
         if (result.ready.size() < spec.distributions.size())
             result.downloads = Install.downloadArchives(downloadsFolder(), spec.downloadArchivePrefix);
@@ -399,7 +407,8 @@ public final class LauncherActivity extends Activity {
             scanningFiles = false;
             if (initializing) { scanAgain = false; return; }
             if (scanAgain) { scanAgain = false; rescanFiles(); return; }
-            boolean unchanged = result.ready.equals(installed.ready) && result.missing.equals(installed.missing)
+            boolean unchanged = result.ready.equals(installed.ready) && result.actions.equals(installed.actions)
+                && result.missing.equals(installed.missing)
                 && result.unavailableArchives.equals(installed.unavailableArchives) && result.downloads.equals(installed.downloads)
                 && java.util.Objects.equals(result.conflict, installed.conflict);
             boolean found = !ready(selected) && result.ready.contains(selected);
@@ -708,7 +717,7 @@ public final class LauncherActivity extends Activity {
         }
         for (int section : sections) if (section == Texts.GAME_FILES) {
             boolean found = !initializing && ready(selected);
-            gameActions.setVisibility(found ? View.VISIBLE : View.GONE);
+            gameActions.setVisibility(found && installed.actions.contains(selected) ? View.VISIBLE : View.GONE);
             if (found != gameSettingsVisible) { gameSettingsVisible = found; sections = ALL_SECTIONS; }
             break;
         }

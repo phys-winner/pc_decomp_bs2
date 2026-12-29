@@ -43,14 +43,28 @@ final class GameArchive {
 
     private GameArchive(byte[] head) { this.head = head; }
 
+    private static byte[] readHeader(DataInputStream in) throws IOException {
+        byte[] head = new byte[HEAD];
+        in.readFully(head);
+        if (head[0] != 'Z' || head[1] != 'M' || head[2] != 'I' || head[3] != '1') throw new IOException("not an index");
+        return head;
+    }
+
+    /** Includes the central-directory fingerprint. Different ZIPs can share the same mount path. */
+    String identity() { return java.util.Base64.getEncoder().encodeToString(head); }
+
+    static String identity(File game) throws IOException {
+        try (DataInputStream in = new DataInputStream(new FileInputStream(game.getPath() + ".zmi"))) {
+            return java.util.Base64.getEncoder().encodeToString(readHeader(in));
+        }
+    }
+
     /** The index beside the folder that the launcher names as the game folder of a ZIP; null for a plain folder. */
     static GameArchive of(File game) {
         File index = game == null ? null : new File(game.getPath() + ".zmi");
         if (index == null || !index.isFile()) return null;
         try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(index), 1 << 16))) {
-            byte[] head = new byte[HEAD];
-            in.readFully(head);
-            if (head[0] != 'Z' || head[1] != 'M' || head[2] != 'I' || head[3] != '1') throw new IOException("not an index");
+            byte[] head = readHeader(in);
             GameArchive archive = new GameArchive(head);
             for (long left = number(head, 4, 4); left > 0; --left) {
                 byte[] record = new byte[RECORD];

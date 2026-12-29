@@ -1,0 +1,59 @@
+package org.bioshock2.port;
+
+import android.os.Handler;
+
+/** Four sectors, ADAM at the top. Test the production handlers with a deterministic clock. */
+final class RadialSearchTest extends TouchHoldsTest {
+    static final class HapticFeedbackConstants { static final int CLOCK_TICK=1, VIRTUAL_KEY=2; }
+    static final int FIND_ADAM_ITEM=-16;
+    int[] pieItems={FIND_ADAM_ITEM,1,2,3};
+    int pieId,pieSelected,pieSource,swallowed;
+    boolean pieOpen,pieSticky,pieDragged;
+    float dp=1, pieR=100, pieX=100, pieY=100, pieStartX=100, pieStartY=100;
+    void haptic(int feedback) {}
+    void invalidate() {}
+
+    /* PIE_METHODS */
+
+    void up(int id,float x,float y) {
+        /* POINTER_UP */
+    }
+
+    void open() {
+        pieOpen=true; pieSticky=pieDragged=false; pieId=1; pieSelected=-1;
+    }
+
+    void tapSector(long duration) {
+        open();
+        up(1,100,100); // Tap More to keep the menu open.
+        if(!pieDown(2,100,30))throw new AssertionError("ADAM sector missed");
+        Handler.advance(duration);expect(0);
+        up(3,100,30);expect(0); // A different finger lifts.
+        up(2,100,30);expect(TouchInput.RELOAD);
+        up(2,100,30); // Already consumed.
+        Handler.advance(1999);expect(TouchInput.RELOAD);
+        Handler.advance(1);expect(0);
+    }
+
+    @Override void run() {
+        tapSector(0);
+        tapSector(249);
+        tapSector(250);
+        tapSector(5000);
+        open();up(1,100,30); // A quick drag can have only DOWN and UP.
+        expect(TouchInput.RELOAD);
+        Handler.advance(2000);expect(0);
+        open();pieMove(100,30);
+        Handler.advance(5000);expect(0);
+        up(1,100,100);expect(0); // Release back at the centre.
+        open();pieMove(100,30);closePie();input.cancel();
+        up(1,100,30);Handler.advance(5000);expect(0);
+        open();pieMove(170,100);pieMove(100,30);
+        Handler.advance(5000);expect(0);
+        up(1,100,30);expect(TouchInput.RELOAD);
+        input.cancel();Handler.advance(5000);expect(0);
+        if(presses!=6)throw new AssertionError("Expected 6 R presses, got "+presses);
+        System.out.println("PASS: ADAM taps, long press, drag, owner, cancellation, one R edge");
+    }
+    public static void main(String[] args) { new RadialSearchTest().run(); }
+}

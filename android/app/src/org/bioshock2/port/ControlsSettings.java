@@ -182,6 +182,11 @@ final class ControlsSettings {
             "Применится при следующем запуске. Включено: в самых тёмных местах видны детали. Выключено: как на ПК, где игра сама делает их чёрными."));
         page.slider(page.text("Player FOV", "Обзор игрока"), "playerFov", 55, 120, 75);
         page.slider(page.text("Weapon FOV", "Обзор оружия"), "weaponFov", 40, 100, 60);
+        page.choice(page.text("Helmet rim", "Обод шлема"), "helmetMode",
+            page.russian ? new String[]{"Выкл.", "Как в 0.1.1", "Фиксированный"} :
+                new String[]{"Off", "As in 0.1.1", "Fixed"}, page.prefs.helmetMode(), false);
+        page.label(page.text("In 0.1.1 the rim follows the weapon FOV. Fixed keeps the rim at 75 degrees.",
+            "В режиме 0.1.1 обод зависит от обзора оружия. В фиксированном режиме угол обода всегда 75 градусов."));
         page.slider(page.text("HUD offset from the sides, %", "Отступ интерфейса от краёв, %"), "hudOffset", 0, 15, 5);
         page.label(page.text("FOV sliders are persistent. F10 requests 105° once and does not change the slider; the saved FOV may return. Zoom and cinematics retain their own FOV.",
             "Ползунки сохраняют обзор. F10 разово задаёт 105° без изменения ползунка; сохранённый обзор может вернуться. Приближение и ролики используют свой обзор."));

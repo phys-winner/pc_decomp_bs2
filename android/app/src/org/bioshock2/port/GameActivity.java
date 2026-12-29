@@ -97,6 +97,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     static native boolean nativeDelete(int count, long context);
     static native int nativeConfigure(float fps, int queryWaitUs, int precacheWaitUs, boolean benchmark);
     static native void nativeRenderOptions(int percent, int upscaler);
+    static native void nativeHelmetMode(int mode);
     static native int nativeFrameRate(float fps);
     static native void nativeDisplayRefresh(float refresh);
     static native int nativePortOverlay(String path, boolean mobile);
@@ -229,6 +230,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (controls != null) controls.reloadSettings();
         if (gamepad != null) gamepad.lookAcceleration(portPreferences.getBoolean("padLookAcceleration", false));
         applyControlFov();
+        nativeHelmetMode(portPreferences.helmetMode());
         if (ini) Toast.makeText(this, text("Changes apply at the next game launch", "Изменения применятся при следующем запуске игры"), Toast.LENGTH_SHORT).show();
     }
     /** Setting "hudOffset": how far the HUD groups stay from the sides, percent of the screen width. */
@@ -279,6 +281,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         int scale = portPreferences.getInt("renderscale", 100);
         int mode = portPreferences.getInt("upscaler", 0);
         nativeRenderOptions(scale >= 50 && scale <= 100 ? scale : 100, upscaler(mode));
+        nativeHelmetMode(portPreferences.helmetMode());
     }
 
     /** Pause was asked for. false: the caller opens the game's own pause menu at once (the settings are a page of it).
@@ -1371,8 +1374,11 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 android.system.Os.setenv("PORT_OPTION_GAME_LANGUAGE", text, true);
                 // Resolve movie language independently. The voice ZIP can supply movies
                 // even if the main data set has only English in-game speech banks.
-                boolean moviePack = MovieVoicePack.mount(this, LauncherHooks.voiceLanguage(this));
-                android.system.Os.setenv("PORT_OPTION_VOICE_LANGUAGE", moviePack ? "rus" : voice, true);
+                boolean wantRussian = "rus".equals(LauncherHooks.voiceLanguage(this));
+                boolean installed = wantRussian && MovieVoices.installed(new File(getFilesDir(), "launcher"),
+                    game, new File(userdataFolder, userdataProfile), archive);
+                boolean moviePack = MovieVoicePack.mount(this, wantRussian && !installed);
+                android.system.Os.setenv("PORT_OPTION_VOICE_LANGUAGE", installed || moviePack ? "rus" : voice, true);
                 final String readyTree = russian != null ? "combined" : "fixes";
                 handler.post(() -> {
                     overlayPreparing = false;
@@ -1380,8 +1386,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                     if (isFinishing()) return;
                     portLanguage();
                     if (russianDataMissing) android.widget.Toast.makeText(this,
-                        moviePack ? text("Russian audio is available only in the included movies.",
-                            "Русская озвучка доступна только для роликов из дополнения.") :
+                        installed || moviePack ? text("Russian audio is available only in movies.",
+                            "Русская озвучка доступна только в роликах.") :
                             "В данных игры нет русских файлов: игра запустится на английском.\nNo Russian files in the game data: the game starts in English.",
                         android.widget.Toast.LENGTH_LONG).show();
                     startIfReady();

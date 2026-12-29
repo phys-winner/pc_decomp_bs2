@@ -392,8 +392,8 @@
         }
       ],
       "hint": {
-        "en": "Choose Russian for Russian dialogue and movie voices. For older game data, select the optional ZIP under Russian movie voices in the launcher. The v2 game ZIP already includes these tracks.",
-        "ru": "Для русской речи в диалогах и роликах выберите «Русский». Если у вас старые данные игры, подключите ZIP в разделе «Русская озвучка роликов». В полном архиве v2 дорожки уже есть."
+        "en": "The voice language applies to dialogue and movies. “Same as text” follows the game text language.",
+        "ru": "Язык озвучки применяется к диалогам и роликам. «Как у текста» использует язык текста игры."
       }
     },
     {

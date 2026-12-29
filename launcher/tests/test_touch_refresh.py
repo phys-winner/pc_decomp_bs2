@@ -62,6 +62,8 @@ public class LauncherActivity extends Activity {
  Spec spec=new Spec();static final long PROBE_POLL_MS=400;
  final int[] rendered=new int[9];int total;Runnable pendingBackground;
  boolean initializing,gameSettingsVisible=true; Object selected;boolean ready(Object selection){return true;}
+ static class FileStatus {final Set<Object> actions=new HashSet<>();}
+ final FileStatus installed=new FileStatus();
  final LinearLayout gameActions=new LinearLayout();
  final int[] ALL_SECTIONS={0,1,2,3,4,5,6,7,8};
  void rescanFiles(){}int failureOffers;boolean rendererFailureOffer(){++failureOffers;return false;}

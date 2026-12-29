@@ -33,6 +33,10 @@ public interface PortHooks {
 
     /** Game-specific tools below the launch card, e.g. Crashday's Workshop. */
     default void addLauncherActions(android.app.Activity activity, android.widget.LinearLayout parent) { }
+    /** Called on the file-scan worker for each ready distribution. Controls only the tools
+     *  added by addLauncherActions. Do not access views from this callback. */
+    default boolean showLauncherActions(Context context, String distribution) { return true; }
+
     /** A reason an optional choice cannot be used yet; null when its files are available. */
     default String optionProblem(Context context, String key, String value) { return null; }
     /** A warning to confirm before saving a choice; may carry styled text. Null accepts it. */

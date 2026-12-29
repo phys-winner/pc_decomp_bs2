@@ -59,7 +59,25 @@ class TestLauncher extends Context {
     final FileStatus installed=new FileStatus();
     final Hooks hooks=new Hooks();
     static final class Hooks {
+        final List<String> checked=new ArrayList<>();
+        boolean showLauncherActions(Context context,String edition){
+            checked.add(edition);
+            if("hof".equals(edition))throw new IllegalStateException("optional tools unavailable");
+            return "vanilla".equals(edition);
+        }
         String installationProblem(Context context,String edition,String part,File folder){return null;}
+    }
+    void checkActions(Spec.Distribution vanilla,Spec.Distribution hof,Spec.Distribution toe){
+        FileStatus scan=new FileStatus();
+        inspectFiles(scan);
+        assert hooks.checked.equals(Arrays.asList("vanilla","hof","toe"));
+        assert scan.ready.containsAll(Arrays.asList(vanilla,hof,toe)) : "optional hook failure cannot block Play";
+        assert scan.actions.equals(Collections.singleton(vanilla)) : "tools are specific to each edition";
+        hooks.checked.clear();
+        toe.parts.get(0).required.add("missing.dat");
+        inspectFiles(new FileStatus());
+        toe.parts.get(0).required.remove("missing.dat");
+        assert hooks.checked.equals(Arrays.asList("vanilla","hof")) : "skip incomplete editions";
     }
     List<String> extraMissing(Spec.Distribution d,Spec.Part p){return new ArrayList<>();}
     File downloadsFolder(){return new File(".");}
@@ -113,6 +131,7 @@ public class SharedFoldersCheck {
         assert Arrays.equals(java.nio.file.Files.readAllBytes(new File(mods,"keep.h5u").toPath()),new byte[]{3,4,5});
         int modFolders=0;for(File f:game.listFiles())if(f.getName().equalsIgnoreCase("UserMODs"))modFolders++;assert modFolders==1;
         Install.ensureUserFolders(c,spec);assert Work.warnings==0 : "idempotent startup must preserve existing content";
+        new TestLauncher(new File(args[0]),spec).checkActions(vanilla,hof,toe);
         v.userFolders.put("PermissionPending",null);Storage.access=false;Install.ensureUserFolders(c,spec);
         assert !new File(game,"PermissionPending").exists();Storage.access=true;
         State.put(c,State.CHOICES,Install.key(vanilla,v)+".mount","content://archive");Install.ensureUserFolders(c,spec);

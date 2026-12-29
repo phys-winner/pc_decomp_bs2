@@ -5,7 +5,7 @@ function PortText(English, Russian)
 function PortPageKeys(Page)
 {
    if(Page == 0) return ["fpsLimit","renderResolution","renderScale","upscaler","anisotropy","playerFov","weaponFov","hudOffset","hdr","hdrOutput","pcColors","shadowDetail"];
-   if(Page == 1) return ["touchSensitivity","touchGyro","touchGyroSensitivity","touchAcceleration","steadyLook","touchInvertY","touchFireCamera","touchAimAssist","padAimAssist","padLookAcceleration"];
+   if(Page == 1) return ["touchSensitivity","touchGyro","touchGyroSensitivity","touchAcceleration","steadyLook","touchInvertY","touchFireCamera","touchAimAssist","padAimAssist","padLookAcceleration","helmetMode"];
    if(Page == 2) return ["touchPreset","touchButtonCount","touchSwitch","touchScale","touchOpacity","touchEnabled","touchMore","touchUse","touchDiary","touchVitals","editLayout","resetLayout"];
    if(Page == 3) return ["touchStickVisibility","touchStickDeadZone","touchStaticStick","haptic","hapticStrength","touchButton1","touchButton2","touchButton3","touchDuckMode","touchAimMode","touchPrompts","touchLeftHanded"];
    return ["physics60","fixScrounger","videoFill","cheats","communityEve","communityFov","communityContainer","openSettings"];
@@ -41,7 +41,7 @@ function PortChoices(Key)
    if(Key == "renderScale") return ["50","60","70","75","80","90","100"];
    if(Key == "upscaler") return ["0","1","3"];
    if(Key == "touchGyro") return ["0","1","2","3","4"];
-   if(Key == "touchStickVisibility" || Key == "touchPreset" || Key == "touchButtonCount" || Key == "touchFireCamera") return ["0","1","2"];
+   if(Key == "helmetMode" || Key == "touchStickVisibility" || Key == "touchPreset" || Key == "touchButtonCount" || Key == "touchFireCamera") return ["0","1","2"];
    if(Key == "touchSwitch") return ["0","1"];
    if(Key == "touchButton1" || Key == "touchButton2" || Key == "touchButton3") return _root.PortActions;
    return false;
@@ -106,6 +106,7 @@ function PortCaption(Key)
    if(Key == "anisotropy") return _root.PortText("Anisotropy: ","Анизотропия: ") + Math.round(Index) + "x";
    if(Key == "playerFov") return _root.PortText("Player FOV: ","Обзор игрока: ") + Math.round(Index) + _root.PortText(" deg"," град.");
    if(Key == "weaponFov") return _root.PortText("Weapon FOV: ","Обзор оружия: ") + Math.round(Index) + _root.PortText(" deg"," град.");
+   if(Key == "helmetMode") return Index == 2 ? _root.PortText("Helmet rim: fixed","Обод шлема: фиксированный") : Index == 1 ? _root.PortText("Helmet rim: as in 0.1.1","Обод шлема: как в 0.1.1") : _root.PortText("Helmet rim: off","Обод шлема: выкл.");
    if(Key == "hudOffset") return _root.PortText("HUD offset: ","Отступ интерфейса: ") + Math.round(Index) + " %";
    if(Key == "hdr") return _root.PortText("HDR rendering","HDR-рендеринг");
    if(Key == "hdrOutput") return _root.PortText("HDR output to the display","Вывод HDR на экран");
@@ -179,6 +180,7 @@ function PortHint(Key)
    if(Key == "hdrOutput") return _root.PortText("Vulkan only, needs HDR rendering: lamps and fire become brighter than white.","Только Vulkan и с HDR-рендерингом: лампы и огонь ярче белого.");
    if(Key == "pcColors") return _root.PortText("On: textures and fog as on PC, darker and with more contrast.","Вкл.: текстуры и туман как на ПК, темнее и контрастнее.");
    if(Key == "shadowDetail") return _root.PortText("On: the darkest places keep their details. Off: as on PC, black.","Вкл.: в самых темных местах видны детали. Выкл.: как на ПК, чернота.");
+   if(Key == "helmetMode") return _root.PortText("In 0.1.1 the rim follows weapon FOV. Fixed keeps it at 75 degrees.","В 0.1.1 обод зависит от обзора оружия. Фиксированный угол всегда равен 75 градусам.");
    if(Key == "steadyLook") return _root.PortText("The same swipe always turns the view equally, at any FPS.","Одинаковый жест всегда дает одинаковый поворот при любом FPS.");
    if(Key == "touchFireCamera") return _root.PortText("Drag a fire button to turn the view while firing.","Ведите палец по кнопке огня, чтобы поворачивать обзор.");
    if(Key == "touchAimAssist") return _root.PortText("The view follows a close enemy. Needs the game option Auto Aim.","Обзор следит за близким врагом. Нужно автоприцеливание в настройках игры.");

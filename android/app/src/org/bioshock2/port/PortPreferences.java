@@ -58,6 +58,11 @@ final class PortPreferences {
         }
     }
 
+    int helmetMode() {
+        int mode = getInt("helmetMode", 0);
+        return (mode == 1 || mode == 2) ? mode : 0;
+    }
+
     synchronized float getFloat(String name, float fallback) {
         try {
             float value = Float.parseFloat(values.getProperty(key(name)));

@@ -247,9 +247,15 @@ final class TouchInput {
         }, delayMs);
     }
 
-    void toggleAdamSearch() {
+    /** Start the full DaddySense hold after the radial selection. Re-selecting
+     * renews the deadline without issuing another reload or lifting R. */
+    void startAdamSearch() {
         releaseHandler.removeCallbacks(endSearch);
-        toggle(RELOAD);
+        if (!latched(RELOAD)) {
+            latched |= RELOAD;
+            send(0, 0);
+        }
+        // A stale native context can synchronously cancel the submission.
         if (latched(RELOAD)) releaseHandler.postDelayed(endSearch, 2000);
     }
 

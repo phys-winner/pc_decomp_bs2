@@ -754,8 +754,27 @@ r10_draw_seen *r10_draw_watch;
  * prepass, material and lights must all see the same clip-space correction.
  * Only adjust the two projected axes, never the world or depth coordinates. */
 extern int void_bioshock_fov(int foreground) __attribute__((weak));
+extern int void_bioshock_helmet_mode(void) __attribute__((weak));
+static inline int visor_mesh(const r10_state *st, const r10_draw *dr)
+{
+    return dr->count == 3810 && dr->indexed && dr->instances == 1 && st->topology == 4 &&
+        st->vb[0].stride == 20 && st->vb[0].buf && st->vb[0].buf->desc.width == 13520 &&
+        st->vb[0].buf->desc.usage != D3D10_USAGE_DYNAMIC;
+}
+
 static void draw_visor(r10_device *d, const r10_draw *dr)
 {
+    /* A settings change must not leave the depth pass without its colour
+     * passes. Only this mesh is suppressed, including underwater. */
+    static uint64_t frame = UINT64_MAX;
+    static int mode;
+    if (frame != d->frame) {
+        frame = d->frame;
+        mode = void_bioshock_helmet_mode ? void_bioshock_helmet_mode() : 0;
+    }
+    if (!mode) return;
+    if (mode == 1) { d->be->draw(d, dr); return; } /* 0.1.1: original weapon projection */
+    /* 0.2: compensate for weapon FOV on the rim alone. */
     const r10_state *st = &d->st;
     r10_resource *cb = st->vs.cb[0];
     int row = r10_rigid_position_row(st->vs.shader->hash);
@@ -895,9 +914,7 @@ static void draw(r10_device *d, int indexed, uint32_t count, uint32_t instances,
         }
     }
     if (void_bioshock_hdr_off && void_bioshock_hdr_off()) scene_copies(d);
-    if (count == 3810 && indexed && instances == 1 && d->st.topology == 4 &&
-        d->st.vb[0].stride == 20 && d->st.vb[0].buf && d->st.vb[0].buf->desc.width == 13520 &&
-        d->st.vb[0].buf->desc.usage != D3D10_USAGE_DYNAMIC)
+    if (visor_mesh(&d->st, &dr))
         draw_visor(d, &dr);
     else
         d->be->draw(d, &dr);

@@ -21,6 +21,20 @@ public final class LauncherHooks implements PortHooks {
         movieVoices.add(activity, parent);
     }
 
+    @Override public boolean showLauncherActions(Context context, String distribution) {
+        File game = Launch.folder(context, distribution, "game");
+        if (game == null) return false;
+        try {
+            // Remember the contents even if the player currently uses a different language.
+            boolean installed = MovieVoices.installed(new File(context.getFilesDir(), "launcher"), game,
+                profile(context, game), null);
+            return !installed && "rus".equals(voiceLanguage(context));
+        } catch (IOException e) {
+            android.util.Log.w("BioShock2", "Cannot check movie audio", e);
+            return false;
+        }
+    }
+
     @Override public boolean optionResult(android.app.Activity activity, int request, int result, android.content.Intent data) {
         return movieVoices.result(activity, request, result, data);
     }
@@ -32,7 +46,7 @@ public final class LauncherHooks implements PortHooks {
 
     static String voiceLanguage(Context context) {
         String value = Launch.option(context, "voice_language");
-        return value != null && value.matches("int|deu|fra|esp|ita|rus") ? value : textLanguage(context);
+        return MovieVoices.language(value, textLanguage(context));
     }
 
     static void configurePanvk(Context context, String mode) throws android.system.ErrnoException {
@@ -57,11 +71,12 @@ public final class LauncherHooks implements PortHooks {
     @Override public String optionProblem(Context context, String key, String value) {
         if (!"game_language".equals(key) && !"voice_language".equals(key)) return null;
         String code = "same".equals(value) ? textLanguage(context) : value;
+        // The player must be able to choose Russian before connecting a movie-only ZIP.
+        if ("voice_language".equals(key) && "rus".equals(code)) return null;
         File game = Launch.folder(context, "bioshock2", "game");
         if (game == null) game = savedFolder(context);
         if ("rus".equals(code)) { // Part of the game data (OverlayPreparer.russianData); without it the game starts in English.
             if (hasFile(game, "overlays/combined/manifest.json")) return null;
-            if ("voice_language".equals(key) && MovieVoicePack.selected(context)) return null;
             return "ru".equals(Launch.language(context)) ? "Нет русских файлов (overlays/combined) в данных игры"
                 : "No Russian files (overlays/combined) in the game data";
         }

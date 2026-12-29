@@ -50,18 +50,19 @@ converted files are a cache and can be deleted.
 
 Russian text and voices come from your game data; the APK does not contain them.
 
-The v2 game ZIP includes the Russian movie voices. With older game data,
-keep `bioshock2-movie-voices-ru.zip` on the device. Once the main game data
-is ready, use **Russian movie voices → Choose voice ZIP** in the launcher.
-Choose **Russian** for the voice language, or **Same as text** with Russian
-text. The selection persists across starts. **Disconnect** leaves the ZIP
-and the game data untouched.
+The v2 game ZIP includes Russian movie voices. The launcher checks the
+main ZIP once per archive and remembers the result by its content fingerprint.
+With older game data, choose **Russian** for the voice language, or **Same
+as text** with Russian game text. If the movie tracks are missing, use
+**Russian movie voices → Choose voice ZIP** below Play and select
+`bioshock2-movie-voices-ru.zip`. The selection persists across starts.
+**Disconnect** leaves the ZIP and the game data untouched.
 
-The game reads the selected ZIP directly. It stores only an index and the
-selection. Each WAV must be uncompressed at
-`SP/Content/BinkMovies/<movie>_rus.wav`. These tracks take priority over
-older loose WAVs in `userdata/BinkMovies/` and over tracks in the main game
-data. Missing tracks fall back to those sources, then to the original
+The game reads the selected ZIP directly. Each WAV must be uncompressed at
+`SP/Content/BinkMovies/<movie>_rus.wav`. If both the intro and Lamb's speech
+are present in the game data or in `userdata/BinkMovies/`, the launcher
+hides the card and the game skips the optional ZIP. Otherwise missing tracks
+in the optional ZIP fall back to those sources, then to the original
 movie audio. The optional ZIP contains only movie soundtracks. The main
 game data supplies the text and dialogue banks.
 
@@ -77,11 +78,13 @@ python tools/pack_movie_voices.py path/to/extracted-localization game-data.zip b
 Touch layouts, aim assist, field of view, render scale, frame limit and the other
 port options are on the **Port settings** pages of the game's own menu.
 
+- **Helmet rim.** In **Port settings → Look**, choose **Off** (default),
+  **As in 0.1.1** to follow the weapon FOV, or **Fixed** for a 75-degree
+  projection independent of the weapon. Changes apply immediately.
 - **Find ADAM bodies.** Hold the health bar or tap **More** to open the
-  action wheel. Select **ADAM** to hold R for two seconds. For a longer
-  hold, keep your finger on the sector until the wheel closes, then lift
-  your finger when you want to release R. The game decides when to show
-  the trail.
+  action wheel. Release your finger on **ADAM** to start a two-second
+  hold of R. A quick tap works too. Selecting the sector again restarts
+  the timer. The game decides when the trail is available.
 - **Telekinesis shield.** Pick up an object with Telekinesis and keep the
   plasmid button down. Hold the shield icon with a second finger to bring
   the object in front of you (Alt). Release the shield to lower it.

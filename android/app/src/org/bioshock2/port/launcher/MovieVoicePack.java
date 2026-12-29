@@ -15,6 +15,7 @@ import android.widget.Toast;
 import java.io.File;
 import java.io.IOException;
 import java.util.Properties;
+import java.util.function.IntSupplier;
 
 /** Optional BioShock 2 movie audio. Lives beside the generated launcher classes so
  * the same ZIP parser, file picker and cross-process settings serve both archives. */
@@ -29,8 +30,21 @@ public final class MovieVoicePack {
         return "ru".equals(Launch.language(c)) ? ru : en;
     }
 
-    public static boolean selected(Context c) {
-        return !State.get(c, State.CHOICES, SOURCE, "").isEmpty();
+    /** Cache both hits and misses across launcher and game processes. Only a committed
+     * main archive has an index. A cancelled import cannot overwrite its result. */
+    public static int indexedTracks(File launcher, String identity, IntSupplier inspect) {
+        String name = "bs2-movie-data";
+        Properties cached = State.read(launcher, name);
+        if (identity.equals(cached.getProperty("index"))) {
+            long mask = State.getLong(cached, "tracks", -1);
+            if (mask >= 0 && mask <= 3) return (int) mask;
+        }
+        int mask = inspect.getAsInt();
+        State.update(launcher, name, values -> {
+            values.setProperty("index", identity);
+            values.setProperty("tracks", Integer.toString(mask));
+        });
+        return mask;
     }
 
     public void add(Activity activity, LinearLayout parent) {
@@ -53,8 +67,8 @@ public final class MovieVoicePack {
                 ui.button(text(a, "Change ZIP", "Сменить ZIP"), Ui.SECONDARY, () -> pick(false)),
                 ui.button(text(a, "Disconnect", "Отключить"), Ui.QUIET, () -> save(null, null))));
         } else {
-            card.addView(ui.label(text(a, "Optional for older game data. Already included in the v2 game ZIP.",
-                "Дополнение для старых данных игры. В полном архиве v2 озвучка уже есть."), 13, ui.muted));
+            card.addView(ui.label(text(a, "These movies have no Russian audio in your game data. Choose bioshock2-movie-voices-ru.zip to add it.",
+                "В данных игры нет русской озвучки роликов. Подключите bioshock2-movie-voices-ru.zip."), 13, ui.muted));
             card.addView(ui.buttons(ui.button(text(a, "Choose voice ZIP", "Выбрать ZIP озвучки"),
                 Ui.SECONDARY, () -> pick(false))));
         }
@@ -143,7 +157,7 @@ public final class MovieVoicePack {
 
     /** Called on the game's overlay worker. Rebuild the small index from the same
      * descriptor the native code will read, even if the ZIP was replaced in place. */
-    public static boolean mount(Activity a, String language) {
+    public static boolean mount(Activity a, boolean enabled) {
         // A new launch may reuse the process after the user disconnected the pack.
         try {
             Os.unsetenv(INDEX);
@@ -152,7 +166,7 @@ public final class MovieVoicePack {
             Log.w("BioShock2", "Cannot reset movie voice mount", e);
             return false;
         }
-        if (!"rus".equals(language)) return false;
+        if (!enabled) return false;
         String source = State.get(a, State.CHOICES, SOURCE, "");
         if (source.isEmpty()) return false;
         File index = new File(State.folder(a), "bs2-movie-voices.zmi");

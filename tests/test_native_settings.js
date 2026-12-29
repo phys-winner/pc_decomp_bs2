@@ -93,6 +93,19 @@ for (const language of ["rus", "int"]) {
   }
   assert.strictEqual(/[А-я]/.test(r.PortCaption("hdr")), language === "rus");
 }
+for (const language of ["rus", "int"]) {
+  const g = start(language), r = g.root;
+  r.PortTab(1);
+  const i = row(g, "helmetMode"), labels = new Set();
+  assert.strictEqual(r.PortChoiceIndex("helmetMode"), 0);
+  for (const mode of [1, 2, 0]) {
+    r._xmouse = x(g, i) - 134 + 277 * mode / 2;
+    r.PortPress(i); r.PortRelease(i, true);
+    assert.strictEqual(g.stored.helmetMode, String(mode));
+    labels.add(r.PortCaption("helmetMode"));
+  }
+  assert.strictEqual(labels.size, 3);
+}
 { // toggle: the lamps set, the rest of the row switches; the value comes back from the port
   const g = start("int", {hdr: "1", pcColors: "0"}), r = g.root, i = row(g, "hdr");
   const tap = at => { r._xmouse = x(g, i) + at; r.PortFocus(i); r.PortPress(i); r.PortRelease(i, true); };
